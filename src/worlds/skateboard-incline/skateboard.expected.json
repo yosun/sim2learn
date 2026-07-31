@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "0.2.0",
+  "authoredEntityIds": [
+    "ramp-1",
+    "skateboard-1"
+  ],
+  "renderedEntityIds": [
+    "ramp-1",
+    "skateboard-1"
+  ],
+  "physicsBodyIds": [
+    "ramp-1",
+    "skateboard-1"
+  ],
+  "observableIds": [
+    "ramp-1.angle",
+    "skateboard-1.mass",
+    "skateboard-1.position",
+    "skateboard-1.velocity",
+    "skateboard-1.potentialEnergy"
+  ],
+  "initialState": {
+    "skateboard-1.position": [4, 5, 0]
+  },
+  "behaviorAssertions": {
+    "movesAfterPlay": true,
+    "returnsAfterReset": true,
+    "potentialEnergyDecreases": true
+  }
+}
