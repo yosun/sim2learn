@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from './store';
-import { WorldRuntime } from '../core/runtime/WorldRuntime';
+import { WorldRuntime, ModuleRegistry } from '../core/runtime/WorldRuntime';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { Play, Pause, Square, BarChart2, Bot, History, Undo, Redo, Sparkles, Send } from 'lucide-react';
 import { WorldCommand, CommandPreview, CommittedTransaction } from '../core/commands/schema';
@@ -16,12 +16,14 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
   const { isPlaying, setIsPlaying, activePanel, setActivePanel } = useAppStore();
   const [observableStates, setObservableStates] = useState<Map<string, any>>(new Map());
   const [installedModules, setInstalledModules] = useState<any[]>(runtime.document.installedModules || []);
+  const [moduleTab, setModuleTab] = useState<'installed' | 'available'>('installed');
   const [history, setHistory] = useState<CommittedTransaction[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   
-  // AI Mock State
-  const [aiPreview, setAiPreview] = useState<CommandPreview | null>(null);
-  const [pendingCommand, setPendingCommand] = useState<WorldCommand | null>(null);
+  // AI Chat State
+  const [chatMessages, setChatMessages] = useState<Array<{ role: 'user'|'model', content: string, commandPreview?: CommandPreview | null, command?: WorldCommand }>>([
+    { role: 'model', content: "Hello! I'm the LearnMagical AI. I can help you modify this 3D simulation. Ask me to add energy tracking, friction tools, or velocity vectors!" }
+  ]);
   const [aiInputText, setAiInputText] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
@@ -69,29 +71,43 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
     const textToSubmit = overridePrompt || aiInputText;
     if (!textToSubmit.trim()) return;
 
+    const newHistory = [...chatMessages, { role: 'user' as const, content: textToSubmit }];
+    setChatMessages(newHistory);
+    setAiInputText('');
     setIsGenerating(true);
+
     try {
-      const res = await GeminiService.processUserPrompt(textToSubmit, runtime.document);
-      const preview = runtime.previewCommand(res.command);
-      setPendingCommand(res.command);
-      setAiPreview(preview);
+      const res = await GeminiService.processUserPrompt(
+        newHistory.map(m => ({ role: m.role, content: m.content })),
+        runtime.document
+      );
+      
+      let preview: CommandPreview | null = null;
+      if (res.command) {
+        preview = runtime.previewCommand(res.command);
+      }
+
+      setChatMessages(prev => [...prev, {
+        role: 'model',
+        content: res.text,
+        commandPreview: preview,
+        command: res.command
+      }]);
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const commitAiCommand = () => {
-    if (pendingCommand) {
-      runtime.dispatchCommand(pendingCommand);
-      setPendingCommand(null);
-      setAiPreview(null);
-      setInstalledModules([...(runtime.document.installedModules || [])]);
-    }
-  };
-
-  const cancelAiCommand = () => {
-    setPendingCommand(null);
-    setAiPreview(null);
+  const commitAiCommand = (command: WorldCommand, msgIndex: number) => {
+    runtime.dispatchCommand(command);
+    setInstalledModules([...(runtime.document.installedModules || [])]);
+    
+    // Remove the command from the message so it can't be clicked twice
+    setChatMessages(prev => {
+      const next = [...prev];
+      next[msgIndex] = { ...next[msgIndex], commandPreview: null, command: undefined };
+      return next;
+    });
   };
 
   const undo = () => runtime.commands.undo();
@@ -139,25 +155,133 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
 
       {activePanel === 'modules' && (
         <div className="panel right-panel">
-          <h3>Installed Modules & UI Tools</h3>
-          {installedModules.length === 0 ? (
-            <div style={{ color: '#888', padding: '10px 0' }}>No external modules installed yet. Use AI Creator to install modules!</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {installedModules.map((m) => {
-                const isFrictionModule = m.moduleId === 'interaction.frictionPainting';
-                return (
-                  <div key={m.installationId} style={{ background: '#1e1e1e', padding: '12px', borderRadius: '6px', border: '1px solid #333' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                      <strong style={{ color: '#88ccff' }}>{m.moduleId}</strong>
-                      <span style={{ fontSize: '11px', color: '#888' }}>v{m.moduleVersion}</span>
-                    </div>
-                    
-                    <div style={{ fontSize: '12px', color: '#aaa', marginBottom: '8px' }}>
-                      Bindings: {JSON.stringify(m.bindings)}
-                    </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <h3 style={{ margin: 0 }}>Modules & Capabilities</h3>
+          </div>
+          
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', borderBottom: '1px solid #333', paddingBottom: '8px' }}>
+            <button
+              onClick={() => setModuleTab('installed')}
+              style={{
+                background: moduleTab === 'installed' ? '#444' : '#222',
+                color: moduleTab === 'installed' ? '#fff' : '#aaa',
+                border: '1px solid #444',
+                padding: '6px 12px',
+                borderRadius: '4px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 'bold'
+              }}>
+              Installed ({installedModules.length})
+            </button>
+            <button
+              onClick={() => setModuleTab('available')}
+              style={{
+                background: moduleTab === 'available' ? '#444' : '#222',
+                color: moduleTab === 'available' ? '#fff' : '#aaa',
+                border: '1px solid #444',
+                padding: '6px 12px',
+                borderRadius: '4px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 'bold'
+              }}>
+              All Available Catalog ({Object.keys(ModuleRegistry).length})
+            </button>
+          </div>
 
-                    {isFrictionModule && <FrictionPainterWidget runtime={runtime} />}
+          {moduleTab === 'installed' ? (
+            installedModules.length === 0 ? (
+              <div style={{ color: '#888', padding: '10px 0' }}>No external modules installed yet. Switch to "All Available Catalog" tab or use AI Creator to install!</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {installedModules.map((m) => {
+                  const isFrictionModule = m.moduleId === 'interaction.frictionPainting';
+                  return (
+                    <div key={m.installationId} style={{ background: '#1e1e1e', padding: '12px', borderRadius: '6px', border: '1px solid #333' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <strong style={{ color: '#88ccff' }}>{m.moduleId}</strong>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '11px', color: '#10b981', background: 'rgba(16, 185, 129, 0.1)', padding: '2px 8px', borderRadius: '12px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                          <input
+                            type="checkbox"
+                            checked={true}
+                            onChange={(e) => {
+                              if (!e.target.checked) {
+                                runtime.dispatchCommand({
+                                  type: 'module.uninstall',
+                                  installationId: m.installationId
+                                });
+                                setInstalledModules([...(runtime.document.installedModules || [])]);
+                              }
+                            }}
+                            style={{ accentColor: '#10b981', cursor: 'pointer' }}
+                          />
+                          Active
+                        </label>
+                      </div>
+                      
+                      <div style={{ fontSize: '12px', color: '#aaa', marginBottom: '8px' }}>
+                        Bindings: {JSON.stringify(m.bindings)}
+                      </div>
+
+                      {isFrictionModule && <FrictionPainterWidget />}
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {(Object.values(ModuleRegistry) as any[]).map((def) => {
+                const installation = installedModules.find(m => m.moduleId === def.id);
+                const isInstalled = !!installation;
+
+                return (
+                  <div key={def.id} style={{ background: isInstalled ? '#1a241e' : '#1a1a1a', padding: '12px', borderRadius: '6px', border: isInstalled ? '1px solid #2e7d32' : '1px solid #333' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <strong style={{ color: isInstalled ? '#81c784' : '#ffffff' }}>{def.id}</strong>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '11px', color: isInstalled ? '#10b981' : '#aaa', background: isInstalled ? 'rgba(16, 185, 129, 0.15)' : '#222', padding: '2px 8px', borderRadius: '12px', border: '1px solid #444' }}>
+                        <input
+                          type="checkbox"
+                          checked={isInstalled}
+                          onChange={(e) => {
+                            if (e.target.checked && !isInstalled) {
+                              const docEntities = Object.values(runtime.document.entities);
+                              const surfaceEntity = docEntities.find(e => e.capabilities.some(c => c.type === 'hasSurface' || c.type === 'surface.frictionMap'))?.id || 'ramp-1';
+                              const movableEntity = docEntities.find(e => e.capabilities.some(c => c.type === 'hasMass' || c.type === 'hasVelocity'))?.id || 'skateboard-1';
+
+                              const defaultBindings: Record<string, string> = 
+                                def.id === "interaction.frictionPainting" ? { target: surfaceEntity } : 
+                                def.id === "environment.inclinedPlane" ? { ramp: surfaceEntity } : 
+                                { entity: movableEntity, target: movableEntity };
+                              
+                              runtime.dispatchCommand({
+                                type: 'module.install',
+                                moduleId: def.id,
+                                moduleVersion: def.version,
+                                bindings: defaultBindings
+                              });
+                            } else if (!e.target.checked && installation) {
+                              runtime.dispatchCommand({
+                                type: 'module.uninstall',
+                                installationId: installation.installationId
+                              });
+                            }
+                            setInstalledModules([...(runtime.document.installedModules || [])]);
+                          }}
+                          style={{ accentColor: '#10b981', cursor: 'pointer' }}
+                        />
+                        {isInstalled ? 'Installed & Active' : 'Install / Turn On'}
+                      </label>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#888', marginBottom: '4px' }}>
+                      Category: {def.moduleClass} | v{def.version}
+                    </div>
+                    {def.requires && def.requires.length > 0 && (
+                      <div style={{ fontSize: '10px', color: '#666' }}>
+                        Requires affordances: {def.requires.map((r: any) => r.affordance).join(', ')}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -181,7 +305,7 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
           zIndex: 999,
           pointerEvents: 'auto'
         }}>
-          <FrictionPainterWidget runtime={runtime} />
+          <FrictionPainterWidget />
         </div>
       )}
 
@@ -200,8 +324,25 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
             </div>
             {(runtime.document.installedModules || []).map((m: any) => (
               <div key={m.installationId} className="tree-node contribution">
-                <div className="contribution-header">
-                  <strong>{m.author?.name || 'Unknown'}</strong> added {m.moduleId}
+                <div className="contribution-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span><strong>{m.author?.name || 'User/AI'}</strong> added {m.moduleId}</span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontSize: '10px', color: '#10b981' }}>
+                    <input
+                      type="checkbox"
+                      checked={true}
+                      onChange={(e) => {
+                        if (!e.target.checked) {
+                          runtime.dispatchCommand({
+                            type: 'module.uninstall',
+                            installationId: m.installationId
+                          });
+                          setInstalledModules([...(runtime.document.installedModules || [])]);
+                        }
+                      }}
+                      style={{ accentColor: '#10b981', cursor: 'pointer' }}
+                    />
+                    Enabled
+                  </label>
                 </div>
                 <div className="tree-children">
                   <div>Bindings: {JSON.stringify(m.bindings)}</div>
@@ -222,96 +363,108 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
             </span>
           </div>
 
-          {!aiPreview ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '12px', color: '#aaa' }}>Ask Gemini Flash to modify the world:</label>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <input
-                    type="text"
-                    value={aiInputText}
-                    onChange={(e) => setAiInputText(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleAskGemini(); }}
-                    placeholder="e.g. Allow users to paint surface friction on the ramp..."
-                    style={{
-                      flex: 1,
-                      background: '#111',
-                      border: '1px solid #444',
-                      borderRadius: '6px',
-                      color: 'white',
-                      padding: '8px 10px',
-                      fontSize: '12px',
-                      outline: 'none'
-                    }}
-                  />
-                  <button
-                    onClick={() => handleAskGemini()}
-                    disabled={isGenerating || !aiInputText.trim()}
-                    style={{
-                      background: '#6366f1',
-                      border: 'none',
-                      borderRadius: '6px',
-                      color: 'white',
-                      padding: '8px 12px',
-                      cursor: isGenerating ? 'wait' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}>
-                    <Send size={14} />
-                  </button>
-                </div>
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '12px' }}>
+            {chatMessages.map((msg, idx) => (
+              <div key={idx} style={{ 
+                alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                background: msg.role === 'user' ? '#4f46e5' : '#1e1e1e',
+                border: msg.role === 'user' ? 'none' : '1px solid #333',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                maxWidth: '85%',
+                fontSize: '13px'
+              }}>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                
+                {msg.commandPreview && msg.command && (
+                  <div className="preview-container" style={{ marginTop: '10px', background: '#000', padding: '10px', borderRadius: '6px' }}>
+                    <div style={{ fontSize: '11px', color: '#aaa', marginBottom: '6px' }}>Proposed Action:</div>
+                    <div className="code-block" style={{ fontSize: '10px', maxHeight: '100px', overflowY: 'auto' }}>
+                      {JSON.stringify(msg.command, null, 2)}
+                    </div>
+                    
+                    <div className="validation-status" style={{ marginTop: '8px', fontSize: '11px' }}>
+                      Status: {msg.commandPreview.valid ? <span className="success" style={{color: '#44ff88'}}>Valid Canonical Schema</span> : <span className="error" style={{color: '#ff4444'}}>Invalid</span>}
+                    </div>
+                    
+                    <button 
+                      className="commit-btn" 
+                      disabled={!msg.commandPreview.valid} 
+                      onClick={() => commitAiCommand(msg.command!, idx)}
+                      style={{ 
+                        marginTop: '10px', 
+                        width: '100%', 
+                        background: '#10b981', 
+                        color: 'white', 
+                        border: 'none', 
+                        padding: '6px', 
+                        borderRadius: '4px', 
+                        cursor: msg.commandPreview.valid ? 'pointer' : 'not-allowed' 
+                      }}>
+                      Commit Contribution
+                    </button>
+                  </div>
+                )}
               </div>
+            ))}
+            {isGenerating && (
+              <div style={{ alignSelf: 'flex-start', fontSize: '12px', color: '#888' }}>
+                Gemini is thinking...
+              </div>
+            )}
+          </div>
 
-              <div style={{ fontSize: '11px', color: '#888' }}>Or select a preset AI prompt suggestion:</div>
-
-              <div className="mock-actions">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <input
+                type="text"
+                value={aiInputText}
+                onChange={(e) => setAiInputText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleAskGemini(); }}
+                placeholder="Ask Gemini to modify the world..."
+                style={{
+                  flex: 1,
+                  background: '#111',
+                  border: '1px solid #444',
+                  borderRadius: '6px',
+                  color: 'white',
+                  padding: '8px 10px',
+                  fontSize: '12px',
+                  outline: 'none'
+                }}
+              />
+              <button
+                onClick={() => handleAskGemini()}
+                disabled={isGenerating || !aiInputText.trim()}
+                style={{
+                  background: '#6366f1',
+                  border: 'none',
+                  borderRadius: '6px',
+                  color: 'white',
+                  padding: '8px 12px',
+                  cursor: isGenerating ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}>
+                <Send size={14} />
+              </button>
+            </div>
+            
+            {chatMessages.length <= 1 && (
+              <div className="mock-actions" style={{ marginTop: '8px' }}>
                 <button onClick={() => handleAskGemini("Allow users to paint surface friction on the ramp")}>
-                  ✨ Gemini: "Allow users to paint friction on the ramp"
+                  ✨ "Paint friction on ramp"
+                </button>
+                <button onClick={() => handleAskGemini("Turn off friction painting")}>
+                  🛑 "Turn off friction painting"
                 </button>
                 <button onClick={() => handleAskGemini("Add kinetic energy tracking to skateboard")}>
-                  ✨ Gemini: "Track kinetic energy on skateboard"
-                </button>
-                <button onClick={() => handleAskGemini("Visualize 3D velocity vectors on skateboard")}>
-                  ✨ Gemini: "Visualize velocity vectors"
-                </button>
-                <button onClick={() => handleAskGemini("Add a 3 second timing challenge")}>
-                  ✨ Gemini: "Add 3s timing challenge"
+                  ✨ "Track kinetic energy"
                 </button>
               </div>
-            </div>
-          ) : (
-            <div className="preview-container">
-              <h4>Command Preview (Generated by Gemini Flash)</h4>
-              <div className="code-block">
-                {JSON.stringify(pendingCommand, null, 2)}
-              </div>
-              
-              <div className="validation-status">
-                Status: {aiPreview.valid ? <span className="success">Valid Zod Canonical Schema</span> : <span className="error">Invalid</span>}
-              </div>
-              
-              {aiPreview.conflicts.length > 0 && (
-                <div className="conflicts">
-                  <strong>Conflicts:</strong>
-                  <ul>{aiPreview.conflicts.map((c, i) => <li key={i}>{c}</li>)}</ul>
-                </div>
-              )}
-              
-              <div className="preview-details">
-                <strong>Will Add:</strong>
-                <ul>
-                  {aiPreview.willAdd.observables.map(o => <li key={o}>Observable: {o}</li>)}
-                  {aiPreview.willAdd.presentations.map(p => <li key={p}>Presentation: {p}</li>)}
-                </ul>
-              </div>
-
-              <div className="action-buttons">
-                <button className="cancel-btn" onClick={cancelAiCommand}>Cancel</button>
-                <button className="commit-btn" disabled={!aiPreview.valid} onClick={commitAiCommand}>Commit Contribution</button>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -373,29 +526,11 @@ export function NotebookUI({ runtime }: NotebookUIProps) {
   );
 }
 
-function FrictionPainterWidget({ runtime }: { runtime: WorldRuntime }) {
+function FrictionPainterWidget() {
   const { activeBrush, setActiveBrush } = useAppStore();
 
   const applyFriction = (val: number, color: string, label: string) => {
-    const ramp = runtime.document.entities['ramp-1'] as EntityDefinition | undefined;
-    const colliderCap = ramp?.capabilities?.find((c: any) => c.type === 'physics.collider');
-    const oldFriction = (colliderCap && colliderCap.type === 'physics.collider') ? (colliderCap.friction ?? 0.05) : 0.05;
-
     setActiveBrush({ friction: val, color, label });
-
-    runtime.dispatchCommand({
-      type: 'interaction.commit',
-      interactionId: 'friction-painter',
-      targetEntityId: 'ramp-1',
-      reads: [],
-      writes: ['ramp-1.surface.frictionMap'],
-      result: {
-        property: 'friction',
-        value: val,
-        previousValue: oldFriction,
-        color
-      }
-    });
   };
 
   return (

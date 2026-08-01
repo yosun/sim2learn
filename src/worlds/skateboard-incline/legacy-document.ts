@@ -24,12 +24,21 @@ export const SkateboardWorldDocument: RawWorldDocument = {
         {
           type: "visualMesh",
           properties: { shape: "box", size: [10, 0.5, 3], color: "#cccccc" }
+        },
+        {
+          type: "surface.frictionMap",
+          properties: { resolution: [64, 64], defaultFriction: 0.05 }
         }
       ],
       affordances: [
         {
           id: "ramp-1-paint",
           type: "paint-property",
+          targetEntityId: "ramp-1"
+        },
+        {
+          id: "ramp-1-adjust-angle",
+          type: "adjust-angle",
           targetEntityId: "ramp-1"
         }
       ]

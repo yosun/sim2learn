@@ -4,6 +4,7 @@ import { ObservableGraph } from "../observables/ObservableGraph";
 import { CommandBus } from "../commands/CommandBus";
 import { PhysicsAdapter } from "../../adapters/physics/PhysicsAdapter";
 import { RapierPhysicsAdapter } from "../../adapters/physics/RapierPhysicsAdapter";
+import { FrictionMapPhysicsAdapter } from "../../adapters/physics/FrictionMapPhysicsAdapter";
 import { WorldCommand, CommittedTransaction, CommandPreview } from "../commands/schema";
 import { GravityModule } from "../../modules/gravity/GravityModule";
 import { PotentialEnergyModule } from "../../modules/potential-energy/PotentialEnergyModule";
@@ -65,7 +66,8 @@ export class WorldRuntime {
     const runtime = new WorldRuntime(document);
     
     // Initialize adapters (in this architecture, physics is a required subsystem)
-    const physics = new RapierPhysicsAdapter();
+    const basePhysics = new RapierPhysicsAdapter();
+    const physics = new FrictionMapPhysicsAdapter(basePhysics);
     await physics.initialize();
     physics.reconcile(document);
     
@@ -266,6 +268,32 @@ export class WorldRuntime {
           const collider = entity.capabilities.find((c: any) => c.type === "physics.collider");
           if (collider && collider.type === "physics.collider") {
             collider.friction = interactCmd.result.value as number;
+          }
+        }
+        if (interactCmd.result.property === "frictionMapPatch") {
+          const surfaceMap = entity.capabilities.find((c: any) => c.type === "surface.frictionMap") as any;
+          if (surfaceMap && surfaceMap.resolution) {
+            const [w, h] = surfaceMap.resolution;
+            if (!surfaceMap.data) {
+              surfaceMap.data = new Array(w * h).fill(surfaceMap.defaultFriction ?? 0.05);
+            }
+            const { u, v, value } = interactCmd.result;
+            if (typeof u === 'number' && typeof v === 'number' && typeof value === 'number') {
+              const px = Math.min(w - 1, Math.floor(u * w));
+              const py = Math.min(h - 1, Math.floor(v * h));
+              
+              // Stamp brush (3x3 patch) for smooth visual & physics painting
+              const radius = 2;
+              for (let dx = -radius; dx <= radius; dx++) {
+                for (let dy = -radius; dy <= radius; dy++) {
+                  const nx = px + dx;
+                  const ny = py + dy;
+                  if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    surfaceMap.data[ny * w + nx] = value;
+                  }
+                }
+              }
+            }
           }
         }
         if (interactCmd.result.color) {

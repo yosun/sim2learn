@@ -37,6 +37,8 @@ export type WorldCommand =
         value: unknown;
         previousValue?: unknown;
         color?: string;
+        u?: number;
+        v?: number;
       };
     };
 

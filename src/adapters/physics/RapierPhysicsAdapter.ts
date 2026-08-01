@@ -21,6 +21,19 @@ export class RapierPhysicsAdapter implements PhysicsAdapter {
   }
 
   public reconcile(document: CanonicalWorldDocument): void {
+    // Synchronize gravity with document installedModules
+    const gravityModule = (document.installedModules || []).find(
+      m => m.moduleId === "core.gravity"
+    );
+
+    if (gravityModule) {
+      const gVal = (gravityModule.configuration?.gravity as [number, number, number]) || [0, -9.81, 0];
+      this.world.gravity = { x: gVal[0], y: gVal[1], z: gVal[2] };
+    } else {
+      // If core.gravity module is uninstalled / turned off, set zero gravity
+      this.world.gravity = { x: 0.0, y: 0.0, z: 0.0 };
+    }
+
     for (const [entityId, entity] of Object.entries(document.entities)) {
       
       let rbCap: RigidBodyCapability | undefined;

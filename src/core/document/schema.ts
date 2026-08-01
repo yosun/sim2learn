@@ -77,10 +77,13 @@ export const SurfaceMapCapabilitySchema = z.object({
   id: z.string(),
   type: z.literal("surface.frictionMap"),
   localTransform: TransformSchema.optional(),
-  resolution: z.tuple([z.number(), z.number()]).optional(),
+  resolution: z.tuple([z.number(), z.number()]).optional(), // e.g. [width, height]
+  data: z.array(z.number()).optional(), // flattened 2D array of friction values
   defaultFriction: z.number().optional(),
   textureDataUrl: z.string().optional()
 });
+
+export type SurfaceMapCapability = z.infer<typeof SurfaceMapCapabilitySchema>;
 
 // For things like hasSurface, movable, supportsCollision which have no data payload
 export const FlagCapabilitySchema = z.object({
