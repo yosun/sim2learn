@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "0.2.0",
+  "id": "world.projectile-speed-comparison",
+  "name": "Horizontal Speed vs Fall Time",
+  "version": 1,
+  "metadata": {
+    "description": "A controlled comparison of two projectiles with equal vertical initial conditions and different horizontal speeds.",
+    "experimentStrategy": "controlled_comparison",
+    "learningObjective": "Predict vertical motion independently from horizontal motion.",
+    "independentVariable": "horizontal launch speed",
+    "dependentVariable": "vertical position and fall time",
+    "controlledVariables": ["release height", "initial vertical velocity", "gravity", "ball size", "air resistance"]
+  },
+  "regime": "macroscopic.mechanics",
+  "regimeConfig": {
+    "type": "macroscopic.mechanics",
+    "gravity": [0, -9.81, 0],
+    "defaultFrictionCoefficient": 0.2,
+    "airResistanceCoefficient": 0,
+    "defaultRestitution": 0.15
+  },
+  "entities": {
+    "ground-plane": {
+      "id": "ground-plane",
+      "name": "Ground",
+      "transform": {
+        "position": [0, -0.25, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        { "id": "ground-visual", "type": "visual.mesh", "shape": { "type": "box", "sizeMeters": [30, 0.5, 6] }, "color": "#172554" },
+        { "id": "ground-body", "type": "physics.rigidBody", "isStatic": true },
+        { "id": "ground-collider", "type": "physics.collider", "shape": { "type": "box", "sizeMeters": [30, 0.5, 6] }, "friction": 0.2, "restitution": 0.15 },
+        { "id": "ground-surface", "type": "hasSurface" }
+      ]
+    },
+    "release-height-line": {
+      "id": "release-height-line",
+      "name": "Equal Release Height",
+      "transform": {
+        "position": [-1, 5, -0.25],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        { "id": "height-line-visual", "type": "visual.mesh", "shape": { "type": "box", "sizeMeters": [14, 0.035, 0.035] }, "color": "#64748b", "opacity": 0.75 }
+      ]
+    },
+    "slow-ball": {
+      "id": "slow-ball",
+      "name": "Blue Ball · 4 m/s",
+      "transform": {
+        "position": [-6, 5, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        { "id": "slow-visual", "type": "visual.mesh", "shape": { "type": "sphere", "radiusMeters": 0.34 }, "color": "#38bdf8" },
+        { "id": "slow-body", "type": "physics.rigidBody", "isStatic": false, "massKg": 1, "gravityScale": 1, "linearVelocity": [4, 0, 0], "angularVelocity": [0, 0, 0] },
+        { "id": "slow-collider", "type": "physics.collider", "shape": { "type": "sphere", "radiusMeters": 0.34 }, "friction": 0.2, "restitution": 0.15 },
+        { "id": "slow-position", "type": "hasPosition" },
+        { "id": "slow-velocity", "type": "hasVelocity" },
+        { "id": "slow-trail", "type": "visual.trajectoryTrail", "sourceObservable": "slow-ball.position", "historySeconds": 4, "color": "#38bdf8" }
+      ]
+    },
+    "fast-ball": {
+      "id": "fast-ball",
+      "name": "Coral Ball · 8 m/s",
+      "transform": {
+        "position": [-4, 5, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        { "id": "fast-visual", "type": "visual.mesh", "shape": { "type": "sphere", "radiusMeters": 0.34 }, "color": "#fb7185" },
+        { "id": "fast-body", "type": "physics.rigidBody", "isStatic": false, "massKg": 1, "gravityScale": 1, "linearVelocity": [8, 0, 0], "angularVelocity": [0, 0, 0] },
+        { "id": "fast-collider", "type": "physics.collider", "shape": { "type": "sphere", "radiusMeters": 0.34 }, "friction": 0.2, "restitution": 0.15 },
+        { "id": "fast-position", "type": "hasPosition" },
+        { "id": "fast-velocity", "type": "hasVelocity" },
+        { "id": "fast-trail", "type": "visual.trajectoryTrail", "sourceObservable": "fast-ball.position", "historySeconds": 4, "color": "#fb7185" }
+      ]
+    }
+  },
+  "observables": [
+    { "id": "slow-ball.position", "valueType": "vector3", "dimension": "length", "unit": "m", "authority": "physics" },
+    { "id": "slow-ball.velocity", "valueType": "vector3", "dimension": "velocity", "unit": "m/s", "authority": "physics" },
+    { "id": "fast-ball.position", "valueType": "vector3", "dimension": "length", "unit": "m", "authority": "physics" },
+    { "id": "fast-ball.velocity", "valueType": "vector3", "dimension": "velocity", "unit": "m/s", "authority": "physics" }
+  ],
+  "installedModules": [
+    {
+      "installationId": "inst-projectile-gravity",
+      "moduleId": "core.gravity",
+      "moduleVersion": "1.0.0",
+      "bindings": {},
+      "configuration": { "gravity": [0, -9.81, 0] },
+      "installedAtRevision": 0,
+      "owns": { "observables": [], "presentations": [], "interactions": [], "challenges": [] }
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import { useAppStore } from './ui/store';
 import angryBirdsWorldDoc from './worlds/angry-birds/angry-birds.world.json';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { transformGizmoClaimsPointer } from './adapters/input/TransformGizmoPointerGuard';
+import { MasteryLoop } from './components/MasteryLoop';
 
 
 function SandboxCanvas({ runtime }: { runtime: WorldRuntime }) {
@@ -275,6 +276,7 @@ function App() {
         
         <AppErrorBoundary>
           <NotebookUI runtime={runtime} onWorldReplace={handleWorldReplace} onViewShowcase={() => setView('showcase')} />
+          <MasteryLoop runtime={runtime} onWorldReplace={handleWorldReplace} />
         </AppErrorBoundary>
       </div>
 
