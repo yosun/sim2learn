@@ -63,20 +63,22 @@ function CameraViewController({
   const cameraHomeRequestId = useAppStore(state => state.cameraHomeRequestId);
   const cameraFocusRequest = useAppStore(state => state.cameraFocusRequest);
   const setIsCameraAtInteractionView = useAppStore(state => state.setIsCameraAtInteractionView);
+  const [frameX, frameY, frameZ] = frame.position;
+  const [targetX, targetY, targetZ] = frame.target;
 
   useEffect(() => {
-    camera.position.set(...frame.position);
+    camera.position.set(frameX, frameY, frameZ);
     camera.up.set(0, 1, 0);
     const controls = controlsRef.current;
     if (controls) {
-      controls.target.set(...frame.target);
+      controls.target.set(targetX, targetY, targetZ);
       controls.update();
     } else {
-      camera.lookAt(...frame.target);
+      camera.lookAt(targetX, targetY, targetZ);
     }
     camera.updateProjectionMatrix();
     setIsCameraAtInteractionView(true);
-  }, [camera, cameraHomeRequestId, controlsRef, frame.position.join(','), frame.target.join(','), runtime, setIsCameraAtInteractionView]);
+  }, [camera, cameraHomeRequestId, controlsRef, frameX, frameY, frameZ, runtime, setIsCameraAtInteractionView, targetX, targetY, targetZ]);
 
   useEffect(() => {
     if (!cameraFocusRequest) return;
@@ -104,7 +106,7 @@ function CameraViewController({
     }
     camera.updateProjectionMatrix();
     setIsCameraAtInteractionView(false);
-  }, [camera, cameraFocusRequest?.requestId, controlsRef, runtime, setIsCameraAtInteractionView]);
+  }, [camera, cameraFocusRequest, controlsRef, runtime, setIsCameraAtInteractionView]);
 
   return null;
 }
@@ -178,6 +180,7 @@ function calculateWorldCameraFrame(runtime: WorldRuntime): {
 
 function App() {
   const [runtime, setRuntime] = useState<WorldRuntime | null>(null);
+  const runtimeRef = useRef<WorldRuntime | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'sandbox' | 'showcase'>('sandbox');
 
@@ -187,6 +190,7 @@ function App() {
       const result = await replaceWorld(angryBirdsWorldDoc as any);
       
       if (result.success && result.runtime) {
+        runtimeRef.current = result.runtime;
         setRuntime(result.runtime);
         result.runtime.start();
         useAppStore.getState().setIsPlaying(true);
@@ -199,10 +203,10 @@ function App() {
     init();
     
     return () => {
-      if (runtime) {
-        runtime.stop();
-        if (runtime.physics) {
-          runtime.physics.dispose();
+      if (runtimeRef.current) {
+        runtimeRef.current.stop();
+        if (runtimeRef.current.physics) {
+          runtimeRef.current.physics.dispose();
         }
       }
     };
@@ -236,6 +240,7 @@ function App() {
         runtime.physics.dispose();
       }
     }
+    runtimeRef.current = newRuntime;
     setRuntime(newRuntime);
     newRuntime.start();
     const appStore = useAppStore.getState();

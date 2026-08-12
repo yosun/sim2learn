@@ -102,7 +102,7 @@ export function aggregateChatInteractions(events: BaseLogEvent[]): {
           if (d.model) targetRecord.model = d.model as string;
           if (d.commandType) targetRecord.commandType = d.commandType as string;
           if (typeof d.latencyMs === 'number') targetRecord.latencyMs = d.latencyMs;
-          if (Boolean(d.usedFallback)) {
+          if (d.usedFallback) {
             targetRecord.usedFallback = true;
             if (targetRecord.status === 'pending') targetRecord.status = 'fallback';
           } else if (targetRecord.status === 'pending') {

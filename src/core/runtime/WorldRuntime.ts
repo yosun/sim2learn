@@ -596,18 +596,18 @@ export class WorldRuntime {
 
                   // 1. Direct match in graph or resolved dependencies
                   if (resolvedDeps?.includes(resolvedKey)) {
-                    try { return ctx.get(resolvedKey); } catch (e) {}
+                    try { return ctx.get(resolvedKey); } catch {}
                   }
 
                   // 2. Direct lookup in graph
                   try {
                     return ctx.get(resolvedKey);
-                  } catch (e) {}
+                  } catch {}
 
                   // 3. Fallback: match by suffix against resolved dependencies
                   const matchedDep = resolvedDeps?.find(d => d === resolvedKey || d.endsWith(`.${resolvedKey}`));
                   if (matchedDep) {
-                    try { return ctx.get(matchedDep); } catch (e) {}
+                    try { return ctx.get(matchedDep); } catch {}
                   }
 
                   return undefined;
@@ -677,7 +677,7 @@ export class WorldRuntime {
     for (const listener of this.rollbackListeners) {
       try {
         listener(event);
-      } catch (e) {}
+      } catch {}
     }
   }
 
@@ -772,7 +772,7 @@ export class WorldRuntime {
       for (const [obsId, val] of Object.entries(snapshot.observables)) {
         try {
           this.observables.set(obsId, val, "physics");
-        } catch (e) {}
+        } catch {}
       }
     }
     this.syncPhysicsToObservables();
@@ -809,7 +809,7 @@ export class WorldRuntime {
   public ensureEntityObservables(entityId: string, initialPos: [number, number, number]) {
     try {
       this.observables.get(`${entityId}.position`);
-    } catch (e) {
+    } catch {
       this.observables.register(
         { id: `${entityId}.position`, valueType: "vector3", dimension: "length", authority: "physics" },
         initialPos
@@ -817,7 +817,7 @@ export class WorldRuntime {
     }
     try {
       this.observables.get(`${entityId}.velocity`);
-    } catch (e) {
+    } catch {
       this.observables.register(
         { id: `${entityId}.velocity`, valueType: "vector3", dimension: "velocity", authority: "physics" },
         [0, 0, 0]
@@ -838,10 +838,10 @@ export class WorldRuntime {
           this.ensureEntityObservables(entity.id, state.position);
           try {
             this.observables.set(`${entity.id}.position`, state.position, "physics");
-          } catch (e) {}
+          } catch {}
           try {
             this.observables.set(`${entity.id}.velocity`, state.linearVelocity, "physics");
-          } catch (e) {}
+          } catch {}
         }
       }
     }

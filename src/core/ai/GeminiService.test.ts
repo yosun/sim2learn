@@ -415,7 +415,7 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
     });
   });
 
-  describe('Live Gemini REST API Parser (Mocked Fetch)', () => {
+  describe('Gemini REST API Parser Contract (Mocked Fetch)', () => {
     it('parses world_document code block from Gemini API response', async () => {
       const mockWorldJson = {
         schemaVersion: '0.2.0',
@@ -465,6 +465,40 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
       expect(res.text).toBe('Here is your customized rocket simulation world:');
       expect(res.newWorldDocument).toBeDefined();
       expect(res.newWorldDocument?.id).toBe('world.customRocket');
+    });
+
+    it('recovers an explicit world request when Gemini returns success prose without a document', async () => {
+      const proseOnlyResponse = {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: "I've created an orbital mechanics world with a satellite subject to central gravitational force."
+                }
+              ]
+            }
+          }
+        ]
+      };
+
+      (globalThis as any).GEMINI_API_KEY = 'test-api-key-123';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => proseOnlyResponse
+      } as Response);
+
+      const res = await GeminiService.processUserPrompt(
+        [{ role: 'user', content: 'Create a world to understand orbital velocity' }],
+        mockDocument
+      );
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(res.newWorldDocument).toBeDefined();
+      expect(res.newWorldDocument?.id).not.toBe(mockDocument.id);
+      expect(res.text).not.toContain("I've created");
+      expect(res.usedFallback).toBe(true);
+      expect(() => CanonicalWorldDocumentSchema.parse(res.newWorldDocument)).not.toThrow();
     });
 
     it('parses world_command code block from Gemini API response', async () => {

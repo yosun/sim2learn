@@ -1,51 +1,11 @@
-import { useState, useRef, useMemo, useEffect } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useState, useRef, useEffect } from 'react';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
 import { useAppStore } from '../ui/store';
 import { SpringCapability } from '../core/document/schema';
 import { isDirectPhysicsDraggable } from '../adapters/input/EntityInteractionPolicy';
 import { estimatePointerReleaseVelocity, PointerMotionSample } from '../adapters/input/DirectManipulation';
-
-interface PhysicsPointerInteractionProps {
-  runtime: WorldRuntime;
-}
-
-export function PhysicsPointerInteraction({ runtime }: PhysicsPointerInteractionProps) {
-  const lineObject = useMemo(() => {
-    const geom = new THREE.BufferGeometry();
-    const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, linewidth: 4 });
-    const line = new THREE.Line(geom, mat);
-    line.visible = false;
-    return line;
-  }, []);
-
-  // Sync mouse drag visual lines to R3F rendering loop
-  useFrame(() => {
-    if (!runtime.physics) return;
-
-    const entities = Object.values(runtime.document.entities || {});
-    for (const ent of entities) {
-      const target = runtime.physics.getMouseDragTarget?.(ent.id);
-      const transform = runtime.physics.getTransform(ent.id);
-      
-      if (target && transform) {
-        const posArr = new Float32Array([
-          transform.position[0], transform.position[1], transform.position[2],
-          target[0], target[1], target[2]
-        ]);
-        lineObject.geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-        lineObject.geometry.attributes.position.needsUpdate = true;
-        lineObject.visible = true;
-        return;
-      }
-    }
-
-    lineObject.visible = false;
-  });
-
-  return <primitive object={lineObject} />;
-}
 
 export function usePhysicsPointerHandlers(entityId: string, runtime: WorldRuntime) {
   const { isPlaying, interactionMode } = useAppStore();

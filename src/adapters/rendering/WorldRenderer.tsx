@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { useCallback, useRef, useState, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { WorldRuntime } from '../../core/runtime/WorldRuntime';
@@ -8,9 +8,10 @@ import * as THREE from 'three';
 import { isLearnerSelectableEntity, visualMeshBlocksPointer } from '../input/EntityInteractionPolicy';
 import { transformGizmoClaimsPointer } from '../input/TransformGizmoPointerGuard';
 
-import { VectorOverlayRenderer } from '../../components/VectorOverlayRenderer';
+import { VectorOverlayRenderer } from '../../components/VectorOverlayView';
 import { TransformControlsOverlay } from '../../components/TransformControlsOverlay';
-import { PhysicsPointerInteraction, usePhysicsPointerHandlers } from '../../components/PhysicsPointerInteraction';
+import { usePhysicsPointerHandlers } from '../../components/PhysicsPointerInteraction';
+import { PhysicsPointerInteraction } from '../../components/PhysicsPointerOverlay';
 import { ProjectionGestureOverlay } from '../../components/ProjectionGestureOverlay';
 
 interface WorldRendererProps {
@@ -85,6 +86,14 @@ interface SemanticEntityViewProps {
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled capability type: ${JSON.stringify(value)}`);
+}
+
+function currentAxisAngle(euler: THREE.Euler, affordance: AdjustAngleAffordance): number {
+  switch (affordance.axis) {
+    case 'x': return euler.x;
+    case 'y': return euler.y;
+    case 'z': return euler.z;
+  }
 }
 
 function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
@@ -189,21 +198,13 @@ function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
     });
   };
 
-  const syncAngleObservable = (affordance: AdjustAngleAffordance, angleRadians: number) => {
+  const syncAngleObservable = useCallback((affordance: AdjustAngleAffordance, angleRadians: number) => {
     runtime.observables.set(
       affordance.observableId,
       Math.round(angleRadians * 180 / Math.PI * 10) / 10,
       'user'
     );
-  };
-
-  const currentAxisAngle = (euler: THREE.Euler, affordance: AdjustAngleAffordance): number => {
-    switch (affordance.axis) {
-      case 'x': return euler.x;
-      case 'y': return euler.y;
-      case 'z': return euler.z;
-    }
-  };
+  }, [runtime]);
 
   const handleDragAngleMove = (e: any) => {
     if (!dragAngleState || !adjustAngleAffordance || e.pointerId !== dragAngleState.pointerId) return;
@@ -282,16 +283,7 @@ function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
     if (!adjustAngleAffordance || !authoredQuaternion || dragAngleState) return;
     const euler = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...authoredQuaternion), 'XYZ');
     syncAngleObservable(adjustAngleAffordance, currentAxisAngle(euler, adjustAngleAffordance));
-  }, [
-    adjustAngleAffordance?.observableId,
-    adjustAngleAffordance?.axis,
-    authoredQuaternion?.[0],
-    authoredQuaternion?.[1],
-    authoredQuaternion?.[2],
-    authoredQuaternion?.[3],
-    dragAngleState,
-    runtime
-  ]);
+  }, [adjustAngleAffordance, authoredQuaternion, dragAngleState, syncAngleObservable]);
 
   useEffect(() => () => {
     const state = useAppStore.getState();

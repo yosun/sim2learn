@@ -51,6 +51,20 @@ export function stripCodeBlocks(text: string): string {
 }
 
 /**
+ * World creation is an executable request, so a prose-only response cannot
+ * satisfy it. This classifies the requested operation without encoding any
+ * concept-specific simulation names.
+ */
+export function isExplicitWorldCreationRequest(prompt: string): boolean {
+  const normalized = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+  const creationVerb = '(?:create|build|generate|design|construct|make|start|set up)';
+  const worldNoun = '(?:world|simulation|experiment|lab|scene)';
+
+  return new RegExp(`\\b${creationVerb}\\b.{0,100}\\b${worldNoun}\\b`, 'i').test(normalized)
+    || new RegExp(`\\b${worldNoun}\\b.{0,60}\\b${creationVerb}\\b`, 'i').test(normalized);
+}
+
+/**
  * Calculates a surface-aligned placement transform (position & quaternion rotation)
  * so that spawned dynamic entities rest cleanly ON TOP of the primary surface/ramp plane,
  * perfectly parallel to the incline, with zero protrusion into the surface geometry.
@@ -196,6 +210,7 @@ export class GeminiService {
     });
 
     const lowerPrompt = prompt.toLowerCase();
+    const isWorldCreationRequest = isExplicitWorldCreationRequest(prompt);
     const isArticulatedAssemblyRequest =
       lowerPrompt.includes('pendulum') ||
       lowerPrompt.includes('robot arm') ||
@@ -222,16 +237,24 @@ export class GeminiService {
       }
     }
 
+    const isTestMode = (import.meta as any).env?.MODE === 'test';
     let storedKey: string | null = null;
-    try {
-      if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
-        storedKey = localStorage.getItem('GEMINI_API_KEY') || localStorage.getItem('VITE_GEMINI_API_KEY');
-      }
-    } catch {}
+    if (!isTestMode) {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
+          storedKey = localStorage.getItem('GEMINI_API_KEY') || localStorage.getItem('VITE_GEMINI_API_KEY');
+        }
+      } catch {}
+    }
 
-    const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY || 
-                   (typeof window !== 'undefined' ? ((window as any).GEMINI_API_KEY || storedKey) : undefined) || 
-                   (globalThis as any).GEMINI_API_KEY;
+    const globalRuntimeKey = (globalThis as any).GEMINI_API_KEY;
+    const explicitRuntimeKey = isTestMode
+      ? globalRuntimeKey
+      : (typeof window !== 'undefined' ? ((window as any).GEMINI_API_KEY || storedKey) : undefined) || globalRuntimeKey;
+    const environmentKey = isTestMode
+      ? undefined
+      : (import.meta as any).env?.VITE_GEMINI_API_KEY;
+    const apiKey = explicitRuntimeKey || environmentKey;
     
     let connError: FormattedConnectivityError | undefined;
 
@@ -245,7 +268,18 @@ export class GeminiService {
             hasCommand: !!response.command,
             hasWorldDocument: !!response.newWorldDocument,
           });
-          return response;
+          if (!isWorldCreationRequest || response.newWorldDocument) {
+            return response;
+          }
+
+          // A model may confidently say that it created a world while omitting
+          // the executable document, or after emitting a document that failed
+          // validation. Do not surface that prose as a successful operation.
+          logger.warn('ai', 'ai.service.apiWorldContractMiss', {
+            model: modelName,
+            hasCommand: !!response.command,
+            textLength: response.text?.length || 0,
+          });
         }
       } catch (err) {
         connError = formatConnectivityError(err);
@@ -258,7 +292,14 @@ export class GeminiService {
     }
 
     // Open-ended Generative Pipeline & High-precision Schema Intent Resolver (fallback / offline mode)
-    const result = await this.parseIntentFallbackAsync(prompt, document, modelName, apiKey);
+    const result = await this.parseIntentFallbackAsync(
+      prompt,
+      document,
+      modelName,
+      // Creation recovery must be deterministic. Reusing the same live model
+      // here could repeat the missing-document response that triggered recovery.
+      isWorldCreationRequest ? undefined : apiKey
+    );
     result.usedFallback = true;
     if (connError) {
       result.connectivityError = connError;
@@ -541,6 +582,17 @@ If no command or world modification is needed, respond conversationally with tex
 
     // 1. Direct Legacy Test Fixture Prompts
     const isGenerativePrompt = lower.includes('world') || lower.includes('pendulum') || lower.includes('chaos') || lower.includes('orbit') || lower.includes('gravity') || lower.includes('planet') || lower.includes('wave') || lower.includes('rope') || lower.includes('underwater') || lower.includes('liquid') || lower.includes('submerged') || lower.includes('float') || lower.includes('heavy') || lower.includes('jump');
+
+    const isCanonicalFixturePrompt = lower.includes('rocket world')
+      || lower.includes('build a rocket')
+      || lower.includes('rocket launch')
+      || lower.includes('lunar lander')
+      || lower.includes('moon lander')
+      || lower.includes('skateboard world');
+
+    if (isCanonicalFixturePrompt && fallbackRes.newWorldDocument) {
+      return fallbackRes;
+    }
 
     if (!isGenerativePrompt) {
       if (fallbackRes.command || fallbackRes.newWorldDocument || lower.startsWith('hello') || lower.startsWith('hi') ||

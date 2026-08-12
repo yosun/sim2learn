@@ -1,14 +1,12 @@
-.mastery-loop {
+.mastery-loop.panel {
   pointer-events: auto;
-  position: absolute;
-  top: 76px;
-  left: 18px;
   z-index: 940;
   display: flex;
-  width: min(390px, calc(100vw - 36px));
-  max-height: calc(100vh - 158px);
+  width: min(390px, calc(100vw - 210px));
+  max-height: calc(100vh - 210px);
   flex-direction: column;
   overflow: hidden;
+  padding: 0;
   color: #e2e8f0;
   background:
     radial-gradient(circle at 0 0, rgba(14, 165, 233, 0.16), transparent 42%),
@@ -27,6 +25,32 @@
   gap: 16px;
   padding: 15px 17px 12px;
   border-bottom: 1px solid rgba(71, 85, 105, 0.48);
+}
+
+.mastery-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid #334155;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.mastery-close:hover { color: #f8fafc; border-color: #64748b; }
+
+.mastery-explore-note {
+  margin: 0;
+  padding: 8px 16px;
+  color: #a5f3fc;
+  background: rgba(8, 145, 178, 0.1);
+  border-bottom: 1px solid rgba(51, 65, 85, 0.58);
+  font-size: 9px;
+  line-height: 1.4;
 }
 
 .mastery-header > div:first-child { min-width: 0; }
@@ -278,6 +302,6 @@
 .mastery-secondary { color: #cbd5e1; background: rgba(30, 41, 59, 0.8); border-color: #475569; box-shadow: none; }
 
 @media (max-width: 800px) {
-  .mastery-loop { top: 68px; left: 10px; width: min(360px, calc(100vw - 20px)); max-height: calc(100vh - 140px); }
+  .mastery-loop.panel { right: 88px; top: 68px; width: min(360px, calc(100vw - 108px)); max-height: calc(100vh - 190px); }
   .mastery-header h2 { font-size: 14px; }
 }

@@ -76,6 +76,27 @@ describe('AIPromptBar Floating UI Component', () => {
     });
   });
 
+  it('never reports a prose-only creation response as a created world', async () => {
+    const onWorldReplaceMock = vi.fn();
+    vi.spyOn(GeminiService, 'processUserPrompt').mockResolvedValueOnce({
+      text: "I've created an orbital mechanics world with a satellite in a stable orbit."
+    });
+
+    render(<AIPromptBar runtime={runtime} onWorldReplace={onWorldReplaceMock} />);
+    const input = screen.getByPlaceholderText(/Ask AI to modify simulation/i);
+    const submitBtn = screen.getByTitle('Submit Prompt to Gemini AI');
+
+    fireEvent.change(input, { target: { value: 'Create a world to understand orbital velocity' } });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('World Creation Failed')).toBeDefined();
+      expect(screen.getByText(/current world was left unchanged/i)).toBeDefined();
+    });
+    expect(onWorldReplaceMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('World Created Successfully')).toBeNull();
+  });
+
   it('shows error toast banner when command validation fails', async () => {
     vi.spyOn(GeminiService, 'processUserPrompt').mockResolvedValueOnce({
       text: 'Here is an invalid command',

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { WorldPlanner } from '../core/ai/WorldPlanner';
-import { GenerativePipeline } from '../core/ai/GenerativePipeline';
 
 const testPrompts = [
   // Original 3
@@ -88,35 +87,5 @@ describe('Pipeline Comprehensive Audit', () => {
     expect(varProperties).toContain('displacedVolume');
     expect(varProperties).toContain('massKg');
     expect(varProperties).toContain('stiffness');
-  });
-
-  it('audits API LLM generator if key is present', async () => {
-    const apiKey = process.env.VITE_GEMINI_API_KEY;
-    console.log(`API Key Present for LLM audit: ${!!apiKey}`);
-
-    if (!apiKey) {
-      console.log('Skipping LLM live API test because VITE_GEMINI_API_KEY is not in process.env');
-      return;
-    }
-
-    for (const item of testPrompts.slice(3)) {
-      console.log(`\n--------------------------------------------------`);
-      console.log(`[LLM Test] "${item.prompt}"`);
-      try {
-        const result = await GenerativePipeline.generateWorld(item.prompt, apiKey);
-        console.log(`Success: ${result.success}`);
-        if (result.success && result.plan) {
-          console.log(`Goal: ${result.plan.learningGoal}`);
-          console.log(`Phenomena: ${JSON.stringify(result.plan.phenomena)}`);
-          console.log(`Gravity: ${JSON.stringify(result.plan.gravityVector)}`);
-          console.log(`Entities: ${result.plan.entities.map(e => `${e.id} (${e.role || e.name})`).join(', ')}`);
-          console.log(`Relationships: ${result.plan.relationships.map(r => `${r.sourceEntityId}->${r.targetEntityId} (${r.type})`).join(', ')}`);
-        } else {
-          console.log(`Errors: ${result.errors?.join('; ')}`);
-        }
-      } catch (err: any) {
-        console.log(`LLM Error: ${err?.message}`);
-      }
-    }
   });
 });

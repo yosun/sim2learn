@@ -146,7 +146,7 @@ export function TransformControlsOverlay({ runtime }: TransformControlsOverlayPr
     };
   }, [gizmoClaimsPointer, gl.domElement, isGizmoVisible, selectedEntityId]);
 
-  const applyLiveTransform = () => {
+  const applyLiveTransform = useCallback(() => {
     if (!targetGroupRef.current || !selectedEntityId) return;
     const p = targetGroupRef.current.position;
     const q = targetGroupRef.current.quaternion;
@@ -167,9 +167,9 @@ export function TransformControlsOverlay({ runtime }: TransformControlsOverlayPr
       linearVelocity: [0, 0, 0],
       angularVelocity: [0, 0, 0]
     });
-  };
+  }, [runtime, selectedEntityId, setEditTransformPreview]);
 
-  const commitTransform = () => {
+  const commitTransform = useCallback(() => {
     if (!targetGroupRef.current || !selectedEntityId) return;
     const p = targetGroupRef.current.position;
     const q = targetGroupRef.current.quaternion;
@@ -196,7 +196,7 @@ export function TransformControlsOverlay({ runtime }: TransformControlsOverlayPr
         }
       }
     });
-  };
+  }, [runtime, selectedEntityId]);
 
   // Use the native TransformControls events so live physics projection and the
   // canonical command commit follow the same drag lifecycle.
@@ -244,7 +244,7 @@ export function TransformControlsOverlay({ runtime }: TransformControlsOverlayPr
       setIsTransforming(false);
       useAppStore.getState().clearActivePointerInteraction('transform-gizmo');
     };
-  }, [entity, isPlaying, runtime, selectedEntityId, setEditTransformPreview, setIsTransforming]);
+  }, [applyLiveTransform, commitTransform, entity, isPlaying, selectedEntityId, setEditTransformPreview, setIsTransforming]);
 
   // Keep target group synced with the canonical entity transform when not dragging
   useEffect(() => {

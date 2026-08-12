@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
 import { useAppStore } from '../ui/store';
 import {
@@ -29,7 +29,7 @@ export function EntityInspector({ runtime, className = '' }: EntityInspectorProp
   const [newCapType, setNewCapType] = useState<string>('physics.thruster');
 
   // Sync component state with runtime entity definition
-  const refreshEntity = () => {
+  const refreshEntity = useCallback(() => {
     if (!selectedEntityId || !runtime.document.entities[selectedEntityId]) {
       setEntity(null);
       setErrors({});
@@ -58,7 +58,7 @@ export function EntityInspector({ runtime, className = '' }: EntityInspectorProp
     } else {
       setEulerRot([0, 0, 0]);
     }
-  };
+  }, [runtime, selectedEntityId]);
 
   useEffect(() => {
     refreshEntity();
@@ -69,7 +69,7 @@ export function EntityInspector({ runtime, className = '' }: EntityInspectorProp
     return () => {
       unsubscribe();
     };
-  }, [selectedEntityId, runtime]);
+  }, [refreshEntity, runtime.commands]);
 
   const allEntities = Object.values(runtime.document.entities);
 

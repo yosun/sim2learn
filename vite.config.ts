@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
@@ -78,6 +78,14 @@ function localLoggerPlugin() {
 export default defineConfig({
   plugins: [react(), localLoggerPlugin()],
   test: {
+    reporters: ['dot'],
+    silent: 'passed-only',
+    exclude: [
+      ...configDefaults.exclude,
+      '**/*.live.test.ts',
+      '**/*.live.test.tsx'
+    ],
+    setupFiles: ['./src/test/deterministicSetup.ts'],
     alias: {
       '@dimforge/rapier3d': '@dimforge/rapier3d-compat'
     }

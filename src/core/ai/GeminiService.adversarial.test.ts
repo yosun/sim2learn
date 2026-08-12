@@ -176,8 +176,9 @@ describe('GeminiService Adversarial & Edge-Case Stress Testing', () => {
         mockDocument
       );
 
-      expect(res.newWorldDocument).toBeUndefined();
-      expect(res.text).toBe(malformedText);
+      expect(res.newWorldDocument).toBeDefined();
+      expect(res.text).not.toBe(malformedText);
+      expect(CanonicalWorldDocumentSchema.safeParse(res.newWorldDocument).success).toBe(true);
     });
 
     it('handles invalid JSON in world_command block gracefully', async () => {

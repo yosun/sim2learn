@@ -720,9 +720,10 @@ export class RapierPhysicsAdapter implements PhysicsAdapter {
     } else if (command.type === "entity.update") {
       const body = this.bodies.get(command.entityId);
       if (body) {
-        const entityMap = Array.isArray(this.document?.entities)
-          ? Object.fromEntries((this.document?.entities as any[]).map(e => [e.id, e]))
-          : this.document?.entities;
+        const documentEntities = this.document?.entities;
+        const entityMap = Array.isArray(documentEntities)
+          ? Object.fromEntries(documentEntities.map(e => [e.id, e]))
+          : documentEntities;
         const entity = entityMap?.[command.entityId];
         if (entity?.transform?.position) {
           const p = entity.transform.position;

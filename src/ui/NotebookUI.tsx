@@ -1,10 +1,10 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import * as THREE from 'three';
 import { useAppStore } from './store';
 import { WorldRuntime, ModuleRegistry } from '../core/runtime/WorldRuntime';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AdminPanel } from './AdminPanel';
-import { Play, Pause, RotateCcw, BarChart2, Bot, History, Undo, Redo, Sparkles, Move, RotateCw, Maximize2, Magnet, X, Download, Upload, Key, Code, GitBranch, MousePointer2, Camera, Wrench, Crosshair, ListTree, Focus } from 'lucide-react';
+import { Play, Pause, RotateCcw, BarChart2, Bot, History, Undo, Redo, Sparkles, Move, RotateCw, Maximize2, Magnet, X, Download, Upload, Key, Code, GitBranch, MousePointer2, Camera, Wrench, Crosshair, ListTree, Focus, GraduationCap } from 'lucide-react';
 import { CommittedTransaction } from '../core/commands/schema';
 import { ArticulatedAssemblyMetadata, CanonicalWorldDocument, EntityDefinition, readArticulatedAssemblyMetadata } from '../core/document/schema';
 import { logger } from '../core/logging/Logger';
@@ -286,7 +286,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
     }
   };
 
-  const nudgeSelectedEntity = (axis: 0 | 1, direction: -1 | 1) => {
+  const nudgeSelectedEntity = useCallback((axis: 0 | 1, direction: -1 | 1) => {
     if (isPlaying || !selectedEntityId) return;
     const entity = runtime.document.entities[selectedEntityId];
     if (!entity) return;
@@ -309,7 +309,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
         }
       }
     });
-  };
+  }, [isPlaying, runtime, selectedEntityId, snapEnabled, snapTranslate]);
 
   const rotateSelectedEntity = (direction: -1 | 1) => {
     if (isPlaying || !selectedEntityId) return;
@@ -460,7 +460,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [interactionMode, isPlaying, selectedEntityId, transformMode, transformSpace, snapEnabled, snapTranslate, runtime, setTransformMode, setTransformSpace, setSelectedEntityId]);
+  }, [interactionMode, isPlaying, selectedEntityId, transformMode, transformSpace, setTransformMode, setTransformSpace, setSelectedEntityId, nudgeSelectedEntity]);
 
   const togglePlay = () => {
     const entityCount = Object.keys(runtime.document.entities || {}).length;
@@ -959,6 +959,14 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
 
 
       <div className="side-panel-toggles">
+        <button
+          onClick={() => setActivePanel(activePanel === 'mastery' ? 'none' : 'mastery')}
+          style={{ background: activePanel === 'mastery' ? '#075985' : '#222', color: 'white' }}
+          aria-pressed={activePanel === 'mastery'}
+          title="Open the guided mastery loop without leaving the sandbox"
+        >
+          <GraduationCap size={20} /> Learning
+        </button>
         <button 
           onClick={() => setActivePanel(activePanel === 'modules' ? 'none' : 'modules')}
           style={{ background: activePanel === 'modules' ? '#444' : '#222', color: 'white', border: '1px solid #444', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer' }}>
@@ -1604,10 +1612,10 @@ function FrictionPainterWidget() {
 }
 
 function ConceptParametersPanel({ runtime, onWorldReplace }: { runtime: WorldRuntime; onWorldReplace?: (newRuntime: WorldRuntime) => void }) {
+  const [, setTick] = useState(0);
   if (!runtime?.document) return null;
   const vars = (runtime.document.metadata?.manipulableVariables as any[]) || [];
   const articulatedAssemblies = readArticulatedAssemblyMetadata(runtime.document.metadata?.articulatedAssemblies);
-  const [, setTick] = useState(0);
 
   if (!Array.isArray(vars) || vars.length === 0) return null;
   if (runtime.document.metadata?.experimentStrategy === 'perturbation_comparison' && articulatedAssemblies.length >= 2) {

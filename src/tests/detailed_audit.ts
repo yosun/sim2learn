@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 import { WorldPlanner } from '../src/core/ai/WorldPlanner';
 
 const testPrompts = [

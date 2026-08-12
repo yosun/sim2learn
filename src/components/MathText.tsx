@@ -22,7 +22,7 @@ export const MathText: React.FC<MathTextProps> = ({ content, className }) => {
           try {
             const html = katex.renderToString(math, { displayMode: true, throwOnError: false, output: 'html' });
             return <span key={index} dangerouslySetInnerHTML={{ __html: html }} />;
-          } catch (e) {
+          } catch {
             return <span key={index}>{part}</span>;
           }
         } else if (part.startsWith('$') && part.endsWith('$') && part.length >= 2) {
@@ -30,7 +30,7 @@ export const MathText: React.FC<MathTextProps> = ({ content, className }) => {
           try {
             const html = katex.renderToString(math, { displayMode: false, throwOnError: false, output: 'html' });
             return <span key={index} dangerouslySetInnerHTML={{ __html: html }} />;
-          } catch (e) {
+          } catch {
             return <span key={index}>{part}</span>;
           }
         } else {

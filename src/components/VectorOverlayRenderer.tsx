@@ -1,5 +1,3 @@
-import { useRef, useState } from 'react';
-import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { z } from 'zod';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
@@ -137,7 +135,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
         if (Array.isArray(obsVal) && obsVal.length === 3) {
           velocityVal = obsVal as [number, number, number];
         }
-      } catch (_err) {}
+      } catch {}
     }
 
     const isVelocityLensInstalled = installedModules.some(m =>
@@ -179,7 +177,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
         if (typeof obsMass === 'number' && Number.isFinite(obsMass)) {
           mass = obsMass;
         }
-      } catch (_err) {}
+      } catch {}
 
       const gravityMag = mass * gravityAccel.length();
       const visible = gravityMag >= 0.01;
@@ -207,7 +205,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
     let appliedForce: [number, number, number] | undefined;
     try {
       appliedForce = runtime.observables.get(`${entityId}.appliedForce`) as [number, number, number];
-    } catch (_err) {}
+    } catch {}
 
     if (appliedForce) {
       const forceVec = new THREE.Vector3(appliedForce[0], appliedForce[1], appliedForce[2]);
@@ -298,7 +296,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
     let springForce: [number, number, number] | undefined;
     try {
       springForce = runtime.observables.get(`${entityId}.springForce`) as [number, number, number];
-    } catch (_err) {}
+    } catch {}
 
     if (springForce) {
       const springVec = new THREE.Vector3(springForce[0], springForce[1], springForce[2]);
@@ -324,7 +322,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
     let tensionForce: [number, number, number] | undefined;
     try {
       tensionForce = runtime.observables.get(`${entityId}.tensionForce`) as [number, number, number];
-    } catch (_err) {}
+    } catch {}
 
     if (tensionForce) {
       const tensionVec = new THREE.Vector3(tensionForce[0], tensionForce[1], tensionForce[2]);
@@ -352,51 +350,6 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
 
 export function computeVectorDescriptors(runtime: WorldRuntime): VectorDescriptor3D[] {
   return extractVectorDescriptors(runtime);
-}
-
-export function SingleVectorArrow({ descriptor }: { descriptor: VectorDescriptor3D }) {
-  const groupRef = useRef<THREE.Group>(null);
-
-  useFrame(() => {
-    if (!groupRef.current) return;
-
-    if (!descriptor.visible || descriptor.rawMagnitude < 0.01) {
-      groupRef.current.visible = false;
-      return;
-    }
-
-    groupRef.current.visible = true;
-    if (groupRef.current.position) {
-      groupRef.current.position.copy(descriptor.origin);
-    }
-
-    if (groupRef.current.quaternion) {
-      const up = new THREE.Vector3(0, 1, 0);
-      const quat = new THREE.Quaternion().setFromUnitVectors(up, descriptor.direction).normalize();
-      groupRef.current.quaternion.copy(quat);
-    }
-  });
-
-  if (!descriptor.visible || descriptor.rawMagnitude < 0.01) {
-    return null;
-  }
-
-  const scaling = calculateVectorScaling(descriptor.rawMagnitude);
-
-  return (
-    <group ref={groupRef} data-testid={`vector-arrow-${descriptor.id}`}>
-      {/* Cylinder shaft starting at origin (y=0) up to y=shaftLength */}
-      <mesh position={[0, scaling.shaftLength / 2, 0]}>
-        <cylinderGeometry args={[scaling.shaftRadius, scaling.shaftRadius, scaling.shaftLength, 12]} />
-        <meshStandardMaterial color={descriptor.color} emissive={descriptor.color} emissiveIntensity={0.4} />
-      </mesh>
-      {/* Cone head starting at y=shaftLength up to y=shaftLength + headLength */}
-      <mesh position={[0, scaling.shaftLength + scaling.headLength / 2, 0]}>
-        <coneGeometry args={[scaling.headRadius, scaling.headLength, 12]} />
-        <meshStandardMaterial color={descriptor.color} emissive={descriptor.color} emissiveIntensity={0.6} />
-      </mesh>
-    </group>
-  );
 }
 
 export function areDescriptorsEqual(prev: VectorDescriptor3D[], next: VectorDescriptor3D[]): boolean {
@@ -430,37 +383,3 @@ export function areDescriptorsEqual(prev: VectorDescriptor3D[], next: VectorDesc
 
   return true;
 }
-
-import { useAppStore } from '../ui/store';
-
-export function VectorOverlayRenderer({ runtime }: { runtime: WorldRuntime }) {
-  const showVectors = useAppStore(state => state.showVectors);
-  const [descriptors, setDescriptors] = useState<VectorDescriptor3D[]>([]);
-  const prevDescriptorsRef = useRef<VectorDescriptor3D[]>([]);
-
-  useFrame(() => {
-    if (!showVectors) {
-      if (prevDescriptorsRef.current.length > 0) {
-        prevDescriptorsRef.current = [];
-        setDescriptors([]);
-      }
-      return;
-    }
-    const current = extractVectorDescriptors(runtime);
-    if (!areDescriptorsEqual(prevDescriptorsRef.current, current)) {
-      prevDescriptorsRef.current = current;
-      setDescriptors(current);
-    }
-  });
-
-  if (!showVectors) return null;
-
-  return (
-    <group name="vector-overlay-root" data-testid="vector-overlay-container">
-      {descriptors.map(desc => (
-        <SingleVectorArrow key={desc.id} descriptor={desc} />
-      ))}
-    </group>
-  );
-}
-

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import angryBirdsWorld from '../worlds/angry-birds/angry-birds.world.json';
 import { normalizeWorldDocument, validateSemanticCompatibility, validateWorldDocument } from '../core/document/pipeline';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
-import { buildSceneGroups } from '../components/SceneGraphPanel';
+import { buildSceneGroups } from '../components/SceneGraphModel';
 import { useAppStore } from '../ui/store';
 
 function angryBirdsDocument() {

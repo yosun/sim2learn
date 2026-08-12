@@ -19,10 +19,9 @@ import {
   computeDisplayLength,
   calculateVectorScaling,
   extractVectorDescriptors,
-  SingleVectorArrow,
-  VectorOverlayRenderer,
   VectorDescriptor3D
 } from '../components/VectorOverlayRenderer';
+import { SingleVectorArrow, VectorOverlayRenderer } from '../components/VectorOverlayView';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
 import { CanonicalWorldDocument } from '../core/document/schema';
 

@@ -24,7 +24,7 @@ export class ObservableGraph implements ObservableContext {
   public subscribeAll(callback: () => void): () => void {
     this.globalSubscribers.add(callback);
     // Initial call
-    try { callback(); } catch (e) {}
+    try { callback(); } catch {}
     return () => {
       this.globalSubscribers.delete(callback);
     };
@@ -34,7 +34,7 @@ export class ObservableGraph implements ObservableContext {
     for (const sub of this.globalSubscribers) {
       try {
         sub();
-      } catch (e) {}
+      } catch {}
     }
   }
 

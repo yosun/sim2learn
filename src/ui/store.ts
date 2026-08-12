@@ -25,6 +25,8 @@ export type EditTransformPreview = Readonly<{
   scale: [number, number, number];
 }>;
 
+export type ActivePanel = 'none' | 'mastery' | 'observables' | 'modules' | 'tree' | 'ai' | 'diagnostics' | 'admin' | 'github';
+
 interface AppState {
   selectedEntityId: string | null;
   setSelectedEntityId: (id: string | null) => void;
@@ -36,8 +38,8 @@ interface AppState {
   setActivePointerInteraction: (interaction: ActivePointerInteraction | null) => void;
   clearActivePointerInteraction: (kind?: PointerInteractionKind) => void;
   
-  activePanel: 'none' | 'observables' | 'modules' | 'tree' | 'ai' | 'diagnostics' | 'admin' | 'github';
-  setActivePanel: (panel: 'none' | 'observables' | 'modules' | 'tree' | 'ai' | 'diagnostics' | 'admin' | 'github') => void;
+  activePanel: ActivePanel;
+  setActivePanel: (panel: ActivePanel) => void;
   
   isPlaying: boolean;
   setIsPlaying: (playing: boolean) => void;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FlaskConical, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { CheckCircle2, FlaskConical, Play, RotateCcw, Sparkles, X } from 'lucide-react';
 import { logger } from '../core/logging/Logger';
 import {
   createMasterySession,
@@ -98,6 +98,8 @@ function roundEvidence(value: number): number {
 }
 
 export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
+  const activePanel = useAppStore(state => state.activePanel);
+  const setActivePanel = useAppStore(state => state.setActivePanel);
   const [session, setSession] = useState<MasterySession>(() => createMasterySession());
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -182,8 +184,6 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     timerRef.current = window.setTimeout(() => {
       const slow = runtime.physics?.getTransform('slow-ball')?.position;
       const fast = runtime.physics?.getTransform('fast-ball')?.position;
-      runtime.stop();
-      useAppStore.getState().setIsPlaying(false);
 
       const evidence = {
         verticalSeparationMeters: roundEvidence(slow && fast ? Math.abs(slow[1] - fast[1]) : 0),
@@ -223,15 +223,30 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     setSession(createMasterySession());
   };
 
+  if (activePanel !== 'mastery') return null;
+
   return (
-    <aside className="mastery-loop" data-testid="mastery-loop" aria-label="GRE Physics mastery loop">
+    <aside className="panel right-panel mastery-loop" data-testid="mastery-loop" aria-label="GRE Physics mastery loop">
       <header className="mastery-header">
         <div>
           <span><Sparkles size={13} /> MASTERY LOOP 01</span>
           <h2>Can an experiment change your mind?</h2>
         </div>
         <div className="mastery-gre-badge">GRE · PHYSICS</div>
+        <button
+          className="mastery-close"
+          type="button"
+          onClick={() => setActivePanel('none')}
+          aria-label="Close learning panel and keep exploring"
+          title="Close panel — the simulation keeps running"
+        >
+          <X size={16} />
+        </button>
       </header>
+
+      <p className="mastery-explore-note">
+        The world stays live. Close this panel anytime to explore freely with the normal sandbox tools.
+      </p>
 
       <ProgressRail session={session} />
 
@@ -279,7 +294,7 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
               disabled={runtime.document.id !== session.experiment.worldDocumentId}
               data-testid="run-experiment"
             >
-              <Play size={16} fill="currentColor" /> Run comparison
+              <Play size={16} fill="currentColor" /> Run comparison and explore
             </button>
           </section>
         )}
@@ -290,7 +305,7 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
             <div>
               <div className="mastery-eyebrow">Collecting evidence</div>
               <h3>Track height, not distance</h3>
-              <p>The trails are different horizontally. Are the balls separating vertically?</p>
+              <p>The trails are different horizontally. Keep exploring while the evidence snapshot is collected.</p>
             </div>
           </section>
         )}

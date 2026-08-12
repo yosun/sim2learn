@@ -38,7 +38,7 @@ export function evaluatePhysicsExpression(
     
     const result = evaluator(...values, ...mathValues);
     return isFinite(result) ? result : 0;
-  } catch (err) {
+  } catch {
     return 0;
   }
 }

@@ -1,57 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Box, ChevronDown, CircleDot, Focus, Lock, Search, X } from 'lucide-react';
-import { EntityDefinition, readArticulatedAssemblyMetadata } from '../core/document/schema';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
 import { useAppStore } from '../ui/store';
+import { buildSceneGroups, isDynamicEntity } from './SceneGraphModel';
 
 interface SceneGraphPanelProps {
   runtime: WorldRuntime;
   onClose: () => void;
-}
-
-interface SceneGroup {
-  id: string;
-  label: string;
-  entities: EntityDefinition[];
-}
-
-function isDynamic(entity: EntityDefinition): boolean {
-  const rigidBody = entity.capabilities.find(capability => capability.type === 'physics.rigidBody');
-  return rigidBody?.type === 'physics.rigidBody' && !rigidBody.isStatic;
-}
-
-function isEnvironment(entity: EntityDefinition): boolean {
-  const searchable = `${entity.id} ${entity.name}`.toLowerCase();
-  return searchable.includes('ground') || searchable.includes('floor') || searchable.includes('environment');
-}
-
-export function buildSceneGroups(runtime: WorldRuntime): SceneGroup[] {
-  const entities = Object.values(runtime.document.entities);
-  const assigned = new Set<string>();
-  const groups: SceneGroup[] = [];
-
-  for (const assembly of readArticulatedAssemblyMetadata(runtime.document.metadata?.articulatedAssemblies)) {
-    const memberIds = [assembly.anchorEntityId, ...assembly.linkEntityIds, ...assembly.nodeEntityIds];
-    const members = memberIds
-      .map(entityId => runtime.document.entities[entityId])
-      .filter((entity): entity is EntityDefinition => Boolean(entity));
-    if (members.length > 0) {
-      members.forEach(entity => assigned.add(entity.id));
-      groups.push({ id: assembly.id, label: assembly.name, entities: members });
-    }
-  }
-
-  const remaining = entities.filter(entity => !assigned.has(entity.id));
-  const lessonObjects = remaining.filter(entity => !isEnvironment(entity) && (
-    Boolean(entity.affordances?.length) || isDynamic(entity)
-  ));
-  const environment = remaining.filter(isEnvironment);
-  const structure = remaining.filter(entity => !lessonObjects.includes(entity) && !environment.includes(entity));
-
-  if (lessonObjects.length) groups.push({ id: 'lesson-objects', label: 'Lesson objects', entities: lessonObjects });
-  if (structure.length) groups.push({ id: 'structure', label: 'Structure', entities: structure });
-  if (environment.length) groups.push({ id: 'environment', label: 'Environment', entities: environment });
-  return groups;
 }
 
 export function SceneGraphPanel({ runtime, onClose }: SceneGraphPanelProps) {
@@ -59,7 +14,7 @@ export function SceneGraphPanel({ runtime, onClose }: SceneGraphPanelProps) {
   const selectedEntityId = useAppStore(state => state.selectedEntityId);
   const setSelectedEntityId = useAppStore(state => state.setSelectedEntityId);
   const requestCameraFocus = useAppStore(state => state.requestCameraFocus);
-  const groups = useMemo(() => buildSceneGroups(runtime), [runtime, runtime.document]);
+  const groups = useMemo(() => buildSceneGroups(runtime), [runtime]);
   const normalizedQuery = query.trim().toLowerCase();
   const visibleGroups = groups
     .map(group => ({
@@ -109,7 +64,7 @@ export function SceneGraphPanel({ runtime, onClose }: SceneGraphPanelProps) {
               <small>{group.entities.length}</small>
             </div>
             {group.entities.map(entity => {
-              const dynamic = isDynamic(entity);
+              const dynamic = isDynamicEntity(entity);
               const selected = entity.id === selectedEntityId;
               return (
                 <button

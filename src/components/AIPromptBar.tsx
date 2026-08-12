@@ -1,10 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Sparkles, Send, Loader2, Bot, AlertTriangle, CheckCircle, X, Pin, PinOff, Maximize2, History } from 'lucide-react';
 import { WorldRuntime, replaceWorld } from '../core/runtime/WorldRuntime';
 import { saveSnapshot } from '../core/db/snapshotDb';
 import { saveSnapshotToFirestore } from '../core/firebase/cloudPersistence';
 import { auth } from '../core/firebase/config';
-import { GeminiService, GeminiResponse, calculateReadingDurationMs, stripCodeBlocks } from '../core/ai/GeminiService';
+import { GeminiService, GeminiResponse, calculateReadingDurationMs, isExplicitWorldCreationRequest, stripCodeBlocks } from '../core/ai/GeminiService';
 import { formatConnectivityError } from '../core/ai/connectivityErrors';
 import { useAppStore } from '../ui/store';
 import { logger } from '../core/logging/Logger';
@@ -36,7 +36,7 @@ export interface QuickPromptOption {
   category?: 'command' | 'world';
 }
 
-export const DEFAULT_EXAMPLE_PROMPTS: QuickPromptOption[] = [
+const DEFAULT_EXAMPLE_PROMPTS: QuickPromptOption[] = [
   {
     label: '✨ Paint Friction',
     prompt: 'Allow users to paint surface friction on the incline ramp',
@@ -96,6 +96,26 @@ export const AIPromptBar: React.FC<AIPromptBarProps> = ({
   const [isToastHovered, setIsToastHovered] = useState<boolean>(false);
   const [streamedCharCount, setStreamedCharCount] = useState<number>(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = useCallback((type: ToastNotification['type'], title: string, message: string, details?: string[]) => {
+    if (activePanel === 'ai' && type !== 'error' && type !== 'warning') {
+      return;
+    }
+    const cleanMessage = stripCodeBlocks(message) || message;
+    const durationMs = calculateReadingDurationMs(cleanMessage);
+    setStreamedCharCount(0);
+    setToast({
+      id: Math.random().toString(36).substring(2, 9),
+      type,
+      title,
+      message: cleanMessage,
+      details,
+      timestamp: Date.now(),
+      durationMs,
+      remainingMs: durationMs,
+      isPinned: false
+    });
+  }, [activePanel]);
 
   // Dynamic auto-dismiss countdown & typewriter text reveal effect
   useEffect(() => {
@@ -161,27 +181,7 @@ export const AIPromptBar: React.FC<AIPromptBarProps> = ({
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
-  }, []);
-
-  const showToast = (type: ToastNotification['type'], title: string, message: string, details?: string[]) => {
-    if (activePanel === 'ai' && type !== 'error' && type !== 'warning') {
-      return; // Skip toast if chat history is open, so it doesn't clutter the screen
-    }
-    const cleanMessage = stripCodeBlocks(message) || message;
-    const durationMs = calculateReadingDurationMs(cleanMessage);
-    setStreamedCharCount(0);
-    setToast({
-      id: Math.random().toString(36).substring(2, 9),
-      type,
-      title,
-      message: cleanMessage,
-      details,
-      timestamp: Date.now(),
-      durationMs,
-      remainingMs: durationMs,
-      isPinned: false
-    });
-  };
+  }, [showToast]);
 
   const handlePromptSubmit = async (overridePrompt?: string) => {
     const textToSubmit = overridePrompt || promptInput;
@@ -319,6 +319,22 @@ export const AIPromptBar: React.FC<AIPromptBarProps> = ({
 
       // Branch C: Text-Only Conversational Response
       if (response.text) {
+        if (isExplicitWorldCreationRequest(textToSubmit)) {
+          const failureMessage = 'The creator did not produce an executable world document. Your current world was left unchanged.';
+          logger.warn('ai', 'ai.response.worldContractMiss', {
+            promptText: textToSubmit,
+            responseType: 'text',
+            textLength: response.text.length,
+          });
+          addChatMessage({ role: 'model', content: failureMessage });
+          showToast(
+            'error',
+            'World Creation Failed',
+            failureMessage,
+            ['Try the request again; prose alone is never treated as a created world.']
+          );
+          return;
+        }
         logger.debug('ai', 'ai.response.text', {
           textLength: response.text.length,
         });
