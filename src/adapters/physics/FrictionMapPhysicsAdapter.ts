@@ -1,4 +1,4 @@
-import { PhysicsAdapter, RuntimeTransform } from "./PhysicsAdapter";
+import { PhysicsAdapter, RuntimeTransform, EntityPhysicsState } from "./PhysicsAdapter";
 import { CanonicalWorldDocument, SurfaceMapCapability } from "../../core/document/schema";
 import { WorldCommand } from "../../core/commands/schema";
 
@@ -14,6 +14,10 @@ export class FrictionMapPhysicsAdapter implements PhysicsAdapter {
 
   public async initialize(): Promise<void> {
     await this.inner.initialize();
+  }
+
+  public setRuntime(runtime: any): void {
+    this.inner.setRuntime?.(runtime);
   }
 
   private document?: CanonicalWorldDocument;
@@ -88,12 +92,20 @@ export class FrictionMapPhysicsAdapter implements PhysicsAdapter {
     return this.inner.getTransform(entityId);
   }
 
-  // Not formally in interface, but in RapierPhysicsAdapter
   public getVelocity(entityId: string): [number, number, number] | undefined {
-    if ((this.inner as any).getVelocity) {
-      return (this.inner as any).getVelocity(entityId);
-    }
-    return undefined;
+    return this.inner.getVelocity(entityId);
+  }
+
+  public getPhysicsState(entityId: string): EntityPhysicsState | undefined {
+    return this.inner.getPhysicsState(entityId);
+  }
+
+  public setPhysicsState(entityId: string, state: EntityPhysicsState): void {
+    this.inner.setPhysicsState(entityId, state);
+  }
+
+  public resetForces(entityId: string): void {
+    this.inner.resetForces(entityId);
   }
 
   public applyCommand(command: WorldCommand): void {
@@ -132,6 +144,22 @@ export class FrictionMapPhysicsAdapter implements PhysicsAdapter {
     if (this.inner.setFriction) {
       this.inner.setFriction(entityId, friction);
     }
+  }
+
+  public beginDirectManipulation(entityId: string): boolean {
+    return this.inner.beginDirectManipulation?.(entityId) ?? false;
+  }
+
+  public updateDirectManipulation(entityId: string, targetPoint: [number, number, number]): void {
+    this.inner.updateDirectManipulation?.(entityId, targetPoint);
+  }
+
+  public endDirectManipulation(entityId: string, releaseVelocity: [number, number, number]): void {
+    this.inner.endDirectManipulation?.(entityId, releaseVelocity);
+  }
+
+  public getDirectManipulationTarget(entityId: string): [number, number, number] | undefined {
+    return this.inner.getDirectManipulationTarget?.(entityId);
   }
 
   public reset(): void {

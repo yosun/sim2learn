@@ -1,0 +1,310 @@
+{
+  "schemaVersion": "0.2.0",
+  "id": "world.angry-birds",
+  "name": "Angry Birds Slingshot Lab",
+  "version": 1,
+  "metadata": {
+    "description": "Interactive Angry Birds physics simulation with slingshot launcher, dynamic projectile, and target tower."
+  },
+  "regime": "macroscopic.mechanics",
+  "regimeConfig": {
+    "type": "macroscopic.mechanics",
+    "gravity": [0, -9.81, 0],
+    "defaultFrictionCoefficient": 0.4,
+    "defaultRestitution": 0.3
+  },
+  "entities": {
+    "ground-plane": {
+      "id": "ground-plane",
+      "name": "Ground Plane",
+      "transform": {
+        "position": [0, -0.25, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "ground-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "box", "sizeMeters": [40, 0.5, 40] },
+          "color": "#15803d"
+        },
+        {
+          "id": "ground-body",
+          "type": "physics.rigidBody",
+          "isStatic": true
+        },
+        {
+          "id": "ground-collider",
+          "type": "physics.collider",
+          "shape": { "type": "box", "sizeMeters": [40, 0.5, 40] },
+          "friction": 0.6,
+          "restitution": 0.2
+        },
+        { "id": "surf-flag", "type": "hasSurface" }
+      ]
+    },
+    "slingshot-frame": {
+      "id": "slingshot-frame",
+      "name": "Slingshot Anchor Frame",
+      "transform": {
+        "position": [-6, 1.25, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "sling-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "box", "sizeMeters": [0.4, 2.5, 0.4] },
+          "color": "#78350f"
+        },
+        {
+          "id": "sling-body",
+          "type": "physics.rigidBody",
+          "isStatic": true
+        },
+        {
+          "id": "sling-collider",
+          "type": "physics.collider",
+          "shape": { "type": "box", "sizeMeters": [0.4, 2.5, 0.4] }
+        }
+      ]
+    },
+    "bird-red": {
+      "id": "bird-red",
+      "name": "Red Bird Projectile",
+      "transform": {
+        "position": [-6, 2.6, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "bird-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "sphere", "radiusMeters": 0.45 },
+          "color": "#ef4444"
+        },
+        {
+          "id": "bird-body",
+          "type": "physics.rigidBody",
+          "isStatic": false,
+          "massKg": 1.5,
+          "gravityScale": 1.0
+        },
+        {
+          "id": "bird-collider",
+          "type": "physics.collider",
+          "shape": { "type": "sphere", "radiusMeters": 0.45 },
+          "restitution": 0.5,
+          "friction": 0.3
+        },
+        {
+          "id": "launcher-spring",
+          "type": "physics.spring",
+          "targetEntityId": "slingshot-frame",
+          "stiffness": 220,
+          "damping": 1.5,
+          "restLengthMeters": 0.1
+        },
+        { "id": "pos-flag", "type": "hasPosition" },
+        { "id": "vel-flag", "type": "hasVelocity" },
+        { "id": "mass-flag", "type": "hasMass" },
+        { "id": "movable-flag", "type": "movable" }
+      ],
+      "affordances": [
+        {
+          "id": "bird-red-launch-vector",
+          "type": "projection-gesture",
+          "targetEntityId": "bird-red",
+          "anchorEntityId": "bird-red",
+          "anchorSpace": "entity-local",
+          "anchorOffsetMeters": [0, 0, 0],
+          "gesture": {
+            "kind": "vector",
+            "axis": "free",
+            "maxScreenDistancePixels": 190
+          },
+          "action": {
+            "type": "set-linear-velocity",
+            "response": "opposes-drag",
+            "maxSpeedMetersPerSecond": 28,
+            "releaseSpring": true,
+            "consumeAfterCommit": true
+          },
+          "feedback": {
+            "label": "Launch vector",
+            "instruction": "Drag backward to aim and charge the launch",
+            "color": "#facc15",
+            "valueUnit": "m/s"
+          }
+        }
+      ]
+    },
+    "wood-left": {
+      "id": "wood-left",
+      "name": "Wooden Support Left",
+      "transform": {
+        "position": [6, 1.25, -1.2],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "wood-left-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "box", "sizeMeters": [0.6, 2.5, 0.6] },
+          "color": "#d97706"
+        },
+        {
+          "id": "wood-left-body",
+          "type": "physics.rigidBody",
+          "isStatic": false,
+          "massKg": 2.0
+        },
+        {
+          "id": "wood-left-collider",
+          "type": "physics.collider",
+          "shape": { "type": "box", "sizeMeters": [0.6, 2.5, 0.6] },
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    },
+    "wood-right": {
+      "id": "wood-right",
+      "name": "Wooden Support Right",
+      "transform": {
+        "position": [6, 1.25, 1.2],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "wood-right-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "box", "sizeMeters": [0.6, 2.5, 0.6] },
+          "color": "#d97706"
+        },
+        {
+          "id": "wood-right-body",
+          "type": "physics.rigidBody",
+          "isStatic": false,
+          "massKg": 2.0
+        },
+        {
+          "id": "wood-right-collider",
+          "type": "physics.collider",
+          "shape": { "type": "box", "sizeMeters": [0.6, 2.5, 0.6] },
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    },
+    "wood-roof": {
+      "id": "wood-roof",
+      "name": "Wooden Roof Beam",
+      "transform": {
+        "position": [6, 2.8, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "roof-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "box", "sizeMeters": [0.6, 0.6, 3.4] },
+          "color": "#b45309"
+        },
+        {
+          "id": "roof-body",
+          "type": "physics.rigidBody",
+          "isStatic": false,
+          "massKg": 2.5
+        },
+        {
+          "id": "roof-collider",
+          "type": "physics.collider",
+          "shape": { "type": "box", "sizeMeters": [0.6, 0.6, 3.4] },
+          "restitution": 0.2,
+          "friction": 0.5
+        }
+      ]
+    },
+    "pig-target": {
+      "id": "pig-target",
+      "name": "Green Pig Target",
+      "transform": {
+        "position": [6, 3.6, 0],
+        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] },
+        "scale": [1, 1, 1]
+      },
+      "capabilities": [
+        {
+          "id": "pig-visual",
+          "type": "visual.mesh",
+          "shape": { "type": "sphere", "radiusMeters": 0.5 },
+          "color": "#10b981"
+        },
+        {
+          "id": "pig-body",
+          "type": "physics.rigidBody",
+          "isStatic": false,
+          "massKg": 1.2
+        },
+        {
+          "id": "pig-collider",
+          "type": "physics.collider",
+          "shape": { "type": "sphere", "radiusMeters": 0.5 },
+          "restitution": 0.4,
+          "friction": 0.3
+        },
+        { "id": "pos-flag", "type": "hasPosition" },
+        { "id": "vel-flag", "type": "hasVelocity" },
+        { "id": "movable-flag", "type": "movable" }
+      ]
+    }
+  },
+  "observables": [
+    {
+      "id": "bird-red.velocity",
+      "valueType": "vector3",
+      "dimension": "velocity",
+      "authority": "physics"
+    },
+    {
+      "id": "bird-red.position",
+      "valueType": "vector3",
+      "dimension": "length",
+      "authority": "physics"
+    }
+  ],
+  "installedModules": [
+    {
+      "installationId": "inst-gravity-1",
+      "moduleId": "core.gravity",
+      "moduleVersion": "1.0.0",
+      "bindings": {},
+      "configuration": { "gravity": [0, -9.81, 0] },
+      "installedAtRevision": 1,
+      "owns": { "observables": [], "presentations": [], "interactions": [], "challenges": [] }
+    },
+    {
+      "installationId": "inst-velocity-1",
+      "moduleId": "observability.velocityVector",
+      "moduleVersion": "1.0.0",
+      "bindings": { "entity": "bird-red" },
+      "installedAtRevision": 1,
+      "owns": { "observables": [], "presentations": [], "interactions": [], "challenges": [] }
+    },
+    {
+      "installationId": "inst-ke-1",
+      "moduleId": "observability.kineticEnergy",
+      "moduleVersion": "1.0.0",
+      "bindings": { "target": "bird-red" },
+      "installedAtRevision": 1,
+      "owns": { "observables": [], "presentations": [], "interactions": [], "challenges": [] }
+    }
+  ]
+}

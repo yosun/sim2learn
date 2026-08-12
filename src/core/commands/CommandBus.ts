@@ -1,5 +1,6 @@
 import { WorldCommand, CommittedTransaction, WorldPatch } from "./schema";
 import { v4 as uuidv4 } from "uuid";
+import { logger } from '../logging/Logger';
 
 type TransactionHandler = (transaction: CommittedTransaction, isUndo: boolean) => void;
 
@@ -39,6 +40,12 @@ export class CommandBus {
     this.historyIndex++;
     this.currentRevision++;
 
+    logger.info('command', 'command.commit', {
+      commandType: command.type,
+      revision: this.currentRevision,
+      transactionId: transaction.id,
+    });
+    logger.commandCount++;
     this.notifyHandlers(transaction, false);
     
     return transaction;
@@ -51,6 +58,11 @@ export class CommandBus {
     this.historyIndex--;
     this.currentRevision--;
 
+    logger.info('command', 'command.undo', {
+      commandType: transaction.command.type,
+      revision: this.currentRevision,
+      transactionId: transaction.id,
+    });
     this.notifyHandlers(transaction, true);
     
     return transaction;
@@ -63,6 +75,11 @@ export class CommandBus {
     this.currentRevision++;
     const transaction = this.history[this.historyIndex];
 
+    logger.info('command', 'command.redo', {
+      commandType: transaction.command.type,
+      revision: this.currentRevision,
+      transactionId: transaction.id,
+    });
     this.notifyHandlers(transaction, false);
     
     return transaction;

@@ -39,7 +39,17 @@ export const SkateboardWorldDocument: RawWorldDocument = {
         {
           id: "ramp-1-adjust-angle",
           type: "adjust-angle",
-          targetEntityId: "ramp-1"
+          targetEntityId: "ramp-1",
+          axis: "z",
+          minimumRadians: 0,
+          maximumRadians: Math.PI / 4,
+          radiansPerScreenPixel: 0.006,
+          observableId: "ramp-1.angle",
+          feedback: {
+            label: "Ramp angle",
+            instruction: "Drag vertically to tilt the ramp",
+            color: "#a78bfa"
+          }
         }
       ]
     },

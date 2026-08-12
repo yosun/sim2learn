@@ -4,7 +4,9 @@ import {
   CanonicalWorldDocument,
   EntityDefinition,
   WorldDocumentAuthoringSchema,
-  CanonicalWorldDocumentSchema
+  CanonicalWorldDocumentSchema,
+  EntityDefinitionSchema,
+  RegimeConfigSchema
 } from "./schema";
 
 export interface NormalizationNotice {
@@ -20,7 +22,17 @@ export interface NormalizationResult {
 }
 
 export function migrateWorldDocument(raw: RawWorldDocument): unknown {
-  // In the future, this will handle upgrading schema versions (e.g. 0.1 to 0.2)
+  if (typeof raw === 'object' && raw !== null) {
+    const clone = JSON.parse(JSON.stringify(raw));
+    // Migrate legacy chemistry.molecular to chemistry.molecular_dynamics
+    if (clone.regime === "chemistry.molecular") {
+      clone.regime = "chemistry.molecular_dynamics";
+    }
+    if (clone.regimeConfig && clone.regimeConfig.type === "chemistry.molecular") {
+      clone.regimeConfig.type = "chemistry.molecular_dynamics";
+    }
+    return clone;
+  }
   return raw;
 }
 
@@ -43,6 +55,18 @@ export function validateSemanticCompatibility(doc: ValidatedWorldDocument): void
 
   // Cross-reference checks for capabilities
   for (const entity of Object.values(doc.entities)) {
+    for (const affordance of entity.affordances || []) {
+      if (!doc.entities[affordance.targetEntityId]) {
+        throw new Error(`Semantic Error: Entity '${entity.id}' affordance '${affordance.id}' targets unknown entity '${affordance.targetEntityId}'`);
+      }
+      if (affordance.type === 'projection-gesture' && !doc.entities[affordance.anchorEntityId]) {
+        throw new Error(`Semantic Error: Entity '${entity.id}' affordance '${affordance.id}' anchors to unknown entity '${affordance.anchorEntityId}'`);
+      }
+      if (affordance.type === 'adjust-angle' && !doc.observables?.some(observable => observable.id === affordance.observableId)) {
+        throw new Error(`Semantic Error: Entity '${entity.id}' affordance '${affordance.id}' references unknown observable '${affordance.observableId}'`);
+      }
+    }
+
     const colliders = entity.capabilities.filter(c => c.type === "physics.collider");
     const rigidBodies = entity.capabilities.filter(c => c.type === "physics.rigidBody");
     
@@ -53,10 +77,39 @@ export function validateSemanticCompatibility(doc: ValidatedWorldDocument): void
       }
     }
 
-    // A collider without a rigid body is not technically invalid in Rapier (it would just be static fixed geometry),
-    // but in our world we require all physics objects to have a rigid body definition to specify isStatic explicitly.
+    // A collider without a rigid body is invalid
     if (colliders.length > 0 && rigidBodies.length === 0) {
       throw new Error(`Semantic Error: Entity '${entity.id}' has a collider but no rigidBody capability`);
+    }
+
+    // Check spring target entity references
+    const springs = entity.capabilities.filter(c => c.type === "physics.spring");
+    for (const sp of springs) {
+      if (sp.type === "physics.spring" && sp.targetEntityId) {
+        if (!doc.entities[sp.targetEntityId]) {
+          throw new Error(`Semantic Error: Entity '${entity.id}' spring capability targets non-existent entity '${sp.targetEntityId}'`);
+        }
+      }
+    }
+
+    // Check molecular bond target entity references
+    const bonds = entity.capabilities.filter(c => c.type === "chemistry.molecularBond");
+    for (const bond of bonds) {
+      if (bond.type === "chemistry.molecularBond" && bond.targetEntityId) {
+        if (!doc.entities[bond.targetEntityId]) {
+          throw new Error(`Semantic Error: Entity '${entity.id}' molecularBond capability targets non-existent entity '${bond.targetEntityId}'`);
+        }
+      }
+    }
+
+    // Check physics.joint target entity references
+    const joints = entity.capabilities.filter(c => c.type === "physics.joint");
+    for (const j of joints) {
+      if (j.type === "physics.joint" && j.targetEntityId) {
+        if (!doc.entities[j.targetEntityId]) {
+          throw new Error(`Semantic Error: Entity '${entity.id}' joint capability targets non-existent entity '${j.targetEntityId}'`);
+        }
+      }
     }
 
     // Check for duplicate capability IDs
@@ -74,9 +127,34 @@ export function normalizeWorldDocument(validated: ValidatedWorldDocument): Norma
   const notices: NormalizationNotice[] = [];
   
   // Create a deep copy to mutate for canonical form
-  const canonical = JSON.parse(JSON.stringify(validated)) as CanonicalWorldDocument;
+  const canonical = JSON.parse(JSON.stringify(validated)) as any;
 
-  // Normalization logic (e.g., euler to quaternion)
+  // 1. Normalize Regime Configuration
+  if (canonical.regimeConfig) {
+    // Already structured, parse/fill defaults via Zod
+    const parsedConfig = RegimeConfigSchema.parse(canonical.regimeConfig);
+    canonical.regimeConfig = parsedConfig;
+    canonical.regime = parsedConfig.type;
+  } else if (canonical.regime) {
+    const regimeType = canonical.regime === "chemistry.molecular" ? "chemistry.molecular_dynamics" : canonical.regime;
+    const parsedConfig = RegimeConfigSchema.parse({ type: regimeType });
+    if (canonical.regime === "chemistry.molecular" || canonical.regime !== "macroscopic.mechanics") {
+      notices.push({
+        path: "regimeConfig",
+        operation: "expand-regime-string",
+        source: canonical.regime,
+        result: parsedConfig
+      });
+    }
+    canonical.regimeConfig = parsedConfig;
+    canonical.regime = parsedConfig.type;
+  } else {
+    const parsedConfig = RegimeConfigSchema.parse({ type: "macroscopic.mechanics" });
+    canonical.regimeConfig = parsedConfig;
+    canonical.regime = "macroscopic.mechanics";
+  }
+
+  // 2. Normalization logic (e.g., euler to quaternion)
   for (const [entityId, val] of Object.entries(canonical.entities)) {
     const entity = val as EntityDefinition;
     // Normalize root transform
@@ -97,7 +175,14 @@ export function normalizeWorldDocument(validated: ValidatedWorldDocument): Norma
     // Normalize capability local transforms
     if (entity.capabilities) {
       for (const cap of entity.capabilities) {
-        if ((cap.type === "visual.mesh" || cap.type === "physics.collider" || cap.type === "physics.rigidBody") && cap.localTransform?.rotation?.type === "euler") {
+        if (
+          (cap.type === "visual.mesh" ||
+           cap.type === "physics.collider" ||
+           cap.type === "physics.rigidBody" ||
+           cap.type === "physics.thruster" ||
+           cap.type === "physics.spring") &&
+          cap.localTransform?.rotation?.type === "euler"
+        ) {
           const euler = cap.localTransform.rotation;
           const q = eulerToQuaternionXYZ(euler.value[0], euler.value[1], euler.value[2]);
           
@@ -126,7 +211,65 @@ export function normalizeWorldDocument(validated: ValidatedWorldDocument): Norma
   };
 }
 
-function eulerToQuaternionXYZ(x: number, y: number, z: number): [number, number, number, number] {
+export interface AtomicUpdateResult {
+  success: boolean;
+  errors?: string[];
+  normalizedPatch?: Record<string, unknown>;
+}
+
+export function validateAndExecuteEntityUpdate(
+  runtime: { document: any; dispatchCommand: (cmd: any) => void },
+  entityId: string,
+  proposedPatch: Record<string, unknown>
+): AtomicUpdateResult {
+  try {
+    // 1. Deep clone current document
+    const candidateDoc: ValidatedWorldDocument = structuredClone(runtime.document);
+    const candidateEntity = candidateDoc.entities[entityId];
+
+    if (!candidateEntity) {
+      return { success: false, errors: [`Entity ${entityId} not found`] };
+    }
+
+    // 2. Apply proposed patch
+    Object.assign(candidateEntity, proposedPatch);
+
+    // 3. Structural Zod Validation
+    const zodResult = EntityDefinitionSchema.safeParse(candidateEntity);
+    if (!zodResult.success) {
+      const errors = zodResult.error.issues.map(i => `${i.path.join('.') || 'entity'}: ${i.message}`);
+      return { success: false, errors };
+    }
+
+    const docResult = WorldDocumentAuthoringSchema.safeParse(candidateDoc);
+    if (!docResult.success) {
+      const errors = docResult.error.issues.map(i => `${i.path.join('.')}: ${i.message}`);
+      return { success: false, errors };
+    }
+
+    // 4. Semantic Validation
+    validateSemanticCompatibility(candidateDoc);
+
+    // 5. Normalization (Quaternion conversion & deterministic shape)
+    const normalized = normalizeWorldDocument(candidateDoc);
+
+    // Extract the normalized entity patch
+    const normalizedEntity = normalized.document.entities[entityId];
+
+    // 6. Atomic Dispatch
+    runtime.dispatchCommand({
+      type: 'entity.update',
+      entityId,
+      patch: structuredClone(normalizedEntity)
+    });
+
+    return { success: true, normalizedPatch: normalizedEntity };
+  } catch (err: any) {
+    return { success: false, errors: [err.message || String(err)] };
+  }
+}
+
+export function eulerToQuaternionXYZ(x: number, y: number, z: number): [number, number, number, number] {
   const cx = Math.cos(x * 0.5);
   const cy = Math.cos(y * 0.5);
   const cz = Math.cos(z * 0.5);
@@ -134,15 +277,15 @@ function eulerToQuaternionXYZ(x: number, y: number, z: number): [number, number,
   const sy = Math.sin(y * 0.5);
   const sz = Math.sin(z * 0.5);
   
-  // Normalization to ensure magnitude = 1 (helps avoid precision issues)
+  // Normalization to ensure magnitude = 1
   const qx = sx * cy * cz + cx * sy * sz;
   const qy = cx * sy * cz - sx * cy * sz;
   const qz = cx * cy * sz + sx * sy * cz;
   const qw = cx * cy * cz - sx * sy * sz;
   
-  const mag = Math.sqrt(qx*qx + qy*qy + qz*qz + qw*qw);
+  const mag = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
   if (mag > 0) {
-    return [qx/mag, qy/mag, qz/mag, qw/mag];
+    return [qx / mag, qy / mag, qz / mag, qw / mag];
   }
   return [0, 0, 0, 1];
 }

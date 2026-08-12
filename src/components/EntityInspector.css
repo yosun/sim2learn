@@ -1,0 +1,113 @@
+.entity-inspector-panel {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 16px;
+  color: #f8fafc;
+  font-family: inherit;
+  width: 320px;
+  box-sizing: border-box;
+}
+
+.entity-inspector-panel.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.inspector-placeholder h3 {
+  margin: 0 0 8px 0;
+  font-size: 1.1rem;
+  color: #94a3b8;
+}
+
+.inspector-placeholder p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #64748b;
+}
+
+.inspector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+.inspector-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: #38bdf8;
+}
+
+.entity-id-badge {
+  font-size: 0.75rem;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #94a3b8;
+}
+
+.inspector-section {
+  margin-bottom: 16px;
+}
+
+.inspector-section h3 {
+  margin: 0 0 8px 0;
+  font-size: 0.9rem;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.inspector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.inspector-field label {
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+.inspector-field input[type="number"],
+.inspector-field input[type="text"],
+.inspector-field select {
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  padding: 6px 10px;
+  color: #f8fafc;
+  font-size: 0.9rem;
+  outline: none;
+}
+
+.inspector-field input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.vector3-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.validation-error-badge {
+  display: inline-block;
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+  font-size: 0.75rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 2px;
+}

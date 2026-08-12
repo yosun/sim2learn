@@ -3,6 +3,9 @@
   "id": "world.skateboardIncline",
   "name": "Skateboard on Inclined Plane",
   "version": 1,
+  "regimeConfig": {
+    "type": "macroscopic.mechanics"
+  },
   "metadata": {
     "description": "Skateboard on an adjustable inclined plane teaching potential energy.",
     "approximations": [
@@ -57,7 +60,41 @@
         {
           "id": "ramp-1-adjust-angle",
           "type": "adjust-angle",
-          "targetEntityId": "ramp-1"
+          "targetEntityId": "ramp-1",
+          "axis": "z",
+          "minimumRadians": 0,
+          "maximumRadians": 0.7853982,
+          "radiansPerScreenPixel": 0.006,
+          "observableId": "ramp-1.angle",
+          "feedback": {
+            "label": "Ramp angle",
+            "instruction": "Drag vertically to tilt the ramp",
+            "color": "#a78bfa"
+          }
+        },
+        {
+          "id": "ramp-1-friction-vector",
+          "type": "projection-gesture",
+          "targetEntityId": "ramp-1",
+          "anchorEntityId": "ramp-1",
+          "anchorSpace": "entity-local",
+          "anchorOffsetMeters": [0, 0.8, 0],
+          "gesture": {
+            "kind": "vector",
+            "axis": "vertical",
+            "maxScreenDistancePixels": 140
+          },
+          "action": {
+            "type": "set-friction-coefficient",
+            "minimumCoefficient": 0.01,
+            "maximumCoefficient": 1.2
+          },
+          "feedback": {
+            "label": "Friction vector",
+            "instruction": "Drag the arrow up or down to change surface friction",
+            "color": "#fb923c",
+            "valueUnit": "μ"
+          }
         }
       ]
     },

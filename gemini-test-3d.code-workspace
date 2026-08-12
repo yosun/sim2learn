@@ -2,6 +2,9 @@
 	"folders": [
 		{
 			"path": "."
+		},
+		{
+			"path": "../../MyProjects/LearnMagical"
 		}
 	],
 	"settings": {}
