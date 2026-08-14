@@ -173,7 +173,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
       return actors;
     }
 
-    const isTwoObjects = lower.includes('two objects') || lower.includes('two masses') || lower.includes('two bodies') || lower.includes('two spheres') || lower.includes('two blocks');
+    const isTwoObjects = /\btwo\s+(?:identical\s+)?(?:objects|masses|bodies|spheres|blocks|balls|projectiles)\b/.test(lower);
     if (isTwoObjects) {
       actors.push(
         { id: 'object-1', kind: 'sphere', description: 'First physical object', dynamic: true, provenance: 'user-specified' },
@@ -233,7 +233,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
       });
     }
 
-    const isRope = lower.includes('rope') || lower.includes('jump rope') || lower.includes('string') || lower.includes('cord') || lower.includes('elastic cord') || lower.includes('standing wave');
+    const isRope = /\b(?:rope|string|cord|standing wave)\b/.test(lower);
     if (isRope) {
       actors.push({
         id: 'rope-1',
@@ -471,6 +471,8 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
     const fields: SemanticFieldSpec[] = [];
 
     const isOrbital = lower.includes('orbit') || lower.includes('satellite') || lower.includes('gravitational attraction');
+    const requestsStrongerGravity = lower.includes('stronger gravity') || /\bgravity\b.{0,30}\bstronger\b/.test(lower);
+    const requestsWeakerGravity = lower.includes('weaker gravity') || /\bgravity\b.{0,30}\bweaker\b/.test(lower);
 
     // Gravity field
     if (lower.includes('zero gravity') || lower.includes('zero g') || lower.includes('deep space') || (isOrbital && !lower.includes('moon on a low-gravity'))) {
@@ -479,9 +481,9 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
       fields.push({ kind: 'gravity', regime: 'high', explicitValue: 24.79, namedBody: 'jupiter', provenance: 'real-world-reference', appliesTo: actors.map(a => a.id) });
     } else if (lower.includes('tiny planet') || lower.includes('lunar') || (lower.includes('moon') && !isOrbital)) {
       fields.push({ kind: 'gravity', regime: 'low', explicitValue: 1.62, namedBody: 'moon', provenance: 'user-specified', appliesTo: actors.map(a => a.id) });
-    } else if (lower.includes('big planet') || lower.includes('stronger gravity') || lower.includes('heavy planet') || lower.includes('high gravity') || lower.includes('weigh more')) {
+    } else if (lower.includes('big planet') || requestsStrongerGravity || lower.includes('heavy planet') || lower.includes('high gravity') || lower.includes('weigh more')) {
       fields.push({ kind: 'gravity', regime: 'high', explicitValue: 20.0, provenance: 'user-specified', appliesTo: actors.map(a => a.id) });
-    } else if (lower.includes('small planet') || lower.includes('weaker gravity') || lower.includes('low gravity')) {
+    } else if (lower.includes('small planet') || requestsWeakerGravity || lower.includes('low gravity')) {
       fields.push({ kind: 'gravity', regime: 'low', explicitValue: 2.0, provenance: 'user-specified', appliesTo: actors.map(a => a.id) });
     } else {
       fields.push({ kind: 'gravity', regime: 'earth', explicitValue: 9.81, provenance: 'platform-default', appliesTo: actors.map(a => a.id) });
@@ -538,7 +540,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
       });
     }
 
-    const isRope = actors.some(a => a.kind === 'flexible_connector') || lower.includes('rope') || lower.includes('jump rope') || lower.includes('string') || lower.includes('cord');
+    const isRope = actors.some(a => a.kind === 'flexible_connector') || /\b(?:rope|string|cord)\b/.test(lower);
     if (isRope) {
       constraints.push({
         kind: 'flexible_connector',
@@ -569,7 +571,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
   private static extractDrivers(lower: string, _raw: string, _actors: SemanticActorSpec[], _constraints: SemanticConstraintSpec[]): SemanticDriverSpec[] {
     const drivers: SemanticDriverSpec[] = [];
 
-    const hasWaveOrRope = lower.includes('wave') || lower.includes('standing wave') || lower.includes('rope') || lower.includes('jump rope') || lower.includes('driving') || lower.includes('oscillat');
+    const hasWaveOrRope = /\b(?:wave|rope)\b/.test(lower) || lower.includes('driving') || lower.includes('oscillat');
     if (hasWaveOrRope) {
       drivers.push({
         kind: 'oscillatory',
@@ -585,13 +587,25 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
 
   private static extractComparisons(lower: string, _raw: string): SemanticComparisonSpec[] {
     const comparisons: SemanticComparisonSpec[] = [];
+    const isHorizontalLaunchComparison = lower.includes('horizontal')
+      && (lower.includes('two balls') || lower.includes('two projectiles') || lower.includes('different speed') || /\b2v\b/.test(lower));
+    const requestsGravityComparison = lower.includes('stronger gravity')
+      || lower.includes('different gravity')
+      || /\bgravity\b.{0,30}\b(?:stronger|different)\b/.test(lower);
 
     if (lower.includes('steep vs shallow') || lower.includes('different angle') || lower.includes('comparing sliding friction on steep')) {
       comparisons.push({ variable: 'incline_angle', variants: 2, provenance: 'user-specified' });
-    } else if (lower.includes('heavy and light') || lower.includes('different mass')) {
+    } else if (lower.includes('heavy and light') || lower.includes('different mass') || /mass\s+(?:does\s+not|doesn't|not)\s+matter/.test(lower)) {
       comparisons.push({ variable: 'mass', variants: 2, provenance: 'user-specified' });
-    } else if (lower.includes('weigh more') || lower.includes('stronger gravity') || lower.includes('different gravity')) {
+    } else if (lower.includes('weigh more') || requestsGravityComparison) {
       comparisons.push({ variable: 'gravity', variants: 2, provenance: 'user-specified' });
+    } else if (isHorizontalLaunchComparison) {
+      comparisons.push({
+        variable: 'horizontal_velocity',
+        variants: 2,
+        controlledVariables: ['release_height', 'initial_vertical_velocity', 'gravity', 'air_resistance'],
+        provenance: 'user-specified'
+      });
     } else if (lower.includes('comparing') || lower.includes('vs') || lower.includes('versus')) {
       comparisons.push({ variable: 'parameter', variants: 2, provenance: 'user-specified' });
     }
@@ -627,7 +641,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
       goals.push('investigate gravitational weight variation in different gravitational fields');
     }
 
-    const hasRope = lower.includes('rope') || lower.includes('wave') || lower.includes('standing wave');
+    const hasRope = /\b(?:rope|wave)\b/.test(lower);
     if (hasRope) {
       goals.push('demonstrate standing wave resonance and transverse wave nodes');
     }
@@ -654,6 +668,9 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
     const measurableObservables: MeasurableObservableSpec[] = [];
     const phenomena: string[] = [];
     const rawLower = decomp.prompt.toLowerCase();
+    const requestedComparison = decomp.requestedComparisons[0];
+    const isHorizontalLaunchComparison = requestedComparison?.variable === 'horizontal_velocity';
+    const isMassComparison = requestedComparison?.variable === 'mass';
 
     // 1. Resolve Gravity Field
     const gravityField = decomp.fields.find(f => f.kind === 'gravity');
@@ -1029,25 +1046,31 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
             });
           }
         } else {
-          const posX = (i - (decomp.actors.length - 1) / 2) * 2.5;
+          const isLaunchObject = isHorizontalLaunchComparison || (
+            isMassComparison && rawLower.includes('horizontal')
+          );
+          const posX = isLaunchObject ? -6 + i * 2 : (i - (decomp.actors.length - 1) / 2) * 2.5;
+          const posZ = 0;
+          const launchSpeed = isMassComparison ? 6 : isHorizontalLaunchComparison ? 4 * (i + 1) : 0;
+          const massKg = isMassComparison ? 5 * (i + 1) : isLaunchObject ? 1 : 10;
           entities.push({
             id: entityId,
             name: actorSpec.description || `Physics Object ${i + 1}`,
-            role: 'primary_actor',
-            description: 'Dynamic mass block',
-            shape: 'box',
-            sizeMeters: [1.0, 1.0, 1.0],
+            role: requestedComparison ? 'comparison_variant' : 'primary_actor',
+            description: isLaunchObject ? 'Dynamic launch object' : 'Dynamic mass block',
+            shape: actorSpec.kind === 'sphere' || isLaunchObject ? 'sphere' : 'box',
+            sizeMeters: isLaunchObject ? [0.7, 0.7, 0.7] : [1.0, 1.0, 1.0],
             isStatic: false,
-            initialPosition: [posX, 2.0, 0],
-            initialVelocity: [0, 0, 0],
-            massKg: 10.0,
+            initialPosition: [posX, isLaunchObject ? 4 : 2.0, posZ],
+            initialVelocity: [launchSpeed, 0, 0],
+            massKg,
             color: i === 0 ? '#3b82f6' : '#f59e0b',
             capabilities: ['physics.rigidBody', 'physics.collider', 'visual.mesh', 'hasMass', 'hasVelocity', 'movable']
           });
 
           manipulableVariables.push(
-            { id: `var_mass_${entityId}`, name: `${actorSpec.description || 'Object'} Mass`, targetEntityId: entityId, property: 'massKg', min: 1.0, max: 100.0, initialValue: 10.0, unit: 'kg' },
-            { id: `var_vel_${entityId}`, name: `${actorSpec.description || 'Object'} Velocity`, targetEntityId: entityId, property: 'velocity', min: 0.0, max: 20.0, initialValue: 5.0, unit: 'm/s' }
+            { id: `var_mass_${entityId}`, name: `${actorSpec.description || 'Object'} Mass`, targetEntityId: entityId, property: 'massKg', min: 1.0, max: 100.0, initialValue: massKg, unit: 'kg' },
+            { id: `var_vel_${entityId}`, name: `${actorSpec.description || 'Object'} Velocity`, targetEntityId: entityId, property: 'velocity', min: 0.0, max: 20.0, initialValue: isLaunchObject ? launchSpeed : 5.0, unit: 'm/s' }
           );
 
           if (i === 0) {
@@ -1091,8 +1114,7 @@ Return ONLY a valid JSON object matching the WorldPlan schema below. Include a s
     }
 
     // 5. Comparisons & Multiplicity specs are handled by ExperimentDesigner and CapabilityResolver
-    const comparison = decomp.requestedComparisons[0];
-    if (comparison && comparison.variable) {
+    if (requestedComparison?.variable) {
       phenomena.push('comparative_physics');
     }
 

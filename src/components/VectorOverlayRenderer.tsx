@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { z } from 'zod';
 import { WorldRuntime } from '../core/runtime/WorldRuntime';
 import { EntityDefinition } from '../core/document/schema';
+import { projectSpringEndpoints } from '../adapters/rendering/SpringProjection';
 
 // Canonical Zod Schemas for Vector Overlay Configuration (Invariant 6)
 export const VectorCategorySchema = z.enum([
@@ -144,7 +145,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
     );
     const hasVelocityCap = entity.capabilities?.some((c: any) => c.type === 'hasVelocity' || c.type === 'physics.rigidBody');
 
-    if (velocityVal && (isVelocityLensInstalled || hasVelocityCap)) {
+    if (velocityVal && isVelocityLensInstalled && hasVelocityCap) {
       const velVec = new THREE.Vector3(velocityVal[0], velocityVal[1], velocityVal[2]);
       const speed = velVec.length();
       const visible = speed >= 0.01;
@@ -255,18 +256,10 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
       } else if (cap.type === 'physics.spring' || cap.type === 'spring') {
         const targetBodyId = cap.targetEntityId || cap.targetBody;
         if (targetBodyId && entitiesRecord[targetBodyId]) {
-          let targetPos = new THREE.Vector3(0, 0, 0);
-          if (runtime.physics) {
-            const targetT = runtime.physics.getTransform(targetBodyId);
-            if (targetT) targetPos.set(targetT.position[0], targetT.position[1], targetT.position[2]);
-          } else {
-            const targetEntity = entitiesRecord[targetBodyId];
-            if (targetEntity?.transform?.position) {
-              targetPos.set(targetEntity.transform.position[0], targetEntity.transform.position[1], targetEntity.transform.position[2]);
-            }
-          }
-
-          const displacement = targetPos.clone().sub(position);
+          const endpoints = projectSpringEndpoints(runtime, entityId, cap);
+          if (!endpoints) continue;
+          const springOrigin = new THREE.Vector3(...endpoints.start);
+          const displacement = new THREE.Vector3(...endpoints.end).sub(springOrigin);
           const currentLength = displacement.length();
           const restLength = cap.restLengthMeters ?? cap.restLength ?? 1.0;
           const k = cap.stiffness ?? cap.springConstant ?? 100;
@@ -278,7 +271,7 @@ export function extractVectorDescriptors(runtime: WorldRuntime): VectorDescripto
               id: `${entityId}-spring-${targetBodyId}`,
               entityId,
               category: 'spring_force',
-              origin: position.clone(),
+              origin: springOrigin,
               direction: displacement.clone().normalize(),
               rawMagnitude: forceMag,
               displayLength: computeDisplayLength(forceMag),

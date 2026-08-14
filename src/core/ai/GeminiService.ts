@@ -190,6 +190,27 @@ export function getTargetRelativePlacement(
 }
 
 export class GeminiService {
+  public static getConfiguredApiKey(): string | undefined {
+    const isTestMode = (import.meta as any).env?.MODE === 'test';
+    let storedKey: string | null = null;
+    if (!isTestMode) {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
+          storedKey = localStorage.getItem('GEMINI_API_KEY') || localStorage.getItem('VITE_GEMINI_API_KEY');
+        }
+      } catch {}
+    }
+
+    const globalRuntimeKey = (globalThis as any).GEMINI_API_KEY;
+    const explicitRuntimeKey = isTestMode
+      ? globalRuntimeKey
+      : (typeof window !== 'undefined' ? ((window as any).GEMINI_API_KEY || storedKey) : undefined) || globalRuntimeKey;
+    const environmentKey = isTestMode
+      ? undefined
+      : (import.meta as any).env?.VITE_GEMINI_API_KEY;
+    return explicitRuntimeKey || environmentKey;
+  }
+
   public static async processUserPrompt(
     history: ChatMessage[],
     document: CanonicalWorldDocument,
@@ -237,24 +258,7 @@ export class GeminiService {
       }
     }
 
-    const isTestMode = (import.meta as any).env?.MODE === 'test';
-    let storedKey: string | null = null;
-    if (!isTestMode) {
-      try {
-        if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
-          storedKey = localStorage.getItem('GEMINI_API_KEY') || localStorage.getItem('VITE_GEMINI_API_KEY');
-        }
-      } catch {}
-    }
-
-    const globalRuntimeKey = (globalThis as any).GEMINI_API_KEY;
-    const explicitRuntimeKey = isTestMode
-      ? globalRuntimeKey
-      : (typeof window !== 'undefined' ? ((window as any).GEMINI_API_KEY || storedKey) : undefined) || globalRuntimeKey;
-    const environmentKey = isTestMode
-      ? undefined
-      : (import.meta as any).env?.VITE_GEMINI_API_KEY;
-    const apiKey = explicitRuntimeKey || environmentKey;
+    const apiKey = this.getConfiguredApiKey();
     
     let connError: FormattedConnectivityError | undefined;
 

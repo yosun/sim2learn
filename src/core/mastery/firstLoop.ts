@@ -1,7 +1,10 @@
 import {
   AnswerInterpretation,
+  ExplanatoryGenerationContext,
   ExperimentEvidence,
   ExplanatoryExperiment,
+  ExplorationFollowUp,
+  LearnerExplanationRequest,
   MasteryAssessment,
   MasteryEvent,
   MasteryQuestion,
@@ -11,6 +14,7 @@ import {
 } from './schema';
 
 const CONCEPT_ID = 'projectile-motion.independent-components';
+export const UNCERTAIN_DIAGNOSTIC_OPTION_ID = 'uncertain';
 
 const conceptInterpretation: AnswerInterpretation = {
   kind: 'concept',
@@ -41,6 +45,13 @@ const insufficientDataMisconception: AnswerInterpretation = {
   misconceptionId: 'projectile-motion.requires-extra-properties',
   title: 'Extra properties determine fall time',
   explanation: 'For equal release height and zero initial vertical velocity, gravity fixes the fall time; mass and horizontal speed are not needed.'
+};
+
+const uncertainInterpretation: AnswerInterpretation = {
+  kind: 'uncertain',
+  conceptId: CONCEPT_ID,
+  title: 'Uncertain prediction',
+  explanation: 'You have not committed to a causal explanation yet. Choose a possibility below or describe what feels unclear.'
 };
 
 export const diagnosticQuestion: MasteryQuestion = MasteryQuestionSchema.parse({
@@ -75,23 +86,14 @@ export const transferQuestion: MasteryQuestion = MasteryQuestionSchema.parse({
   ]
 });
 
-export function explanatoryExperimentFor(diagnosis: AnswerInterpretation): ExplanatoryExperiment {
-  const framing = diagnosis.kind === 'misconception'
-    ? `Test the idea “${diagnosis.title}” against direct evidence.`
-    : 'Stress-test the correct prediction with visibly different horizontal speeds.';
-
-  return {
-    id: 'experiment.projectile-speed-comparison.01',
-    worldDocumentId: 'world.projectile-speed-comparison',
-    strategy: 'controlled_comparison',
-    explanatoryGoal: `${framing} Compare vertical position while changing only horizontal launch speed.`,
-    controlledVariables: ['release height', 'initial vertical velocity', 'gravity', 'ball size', 'air resistance'],
-    independentVariable: 'horizontal launch speed (4 m/s versus 8 m/s)',
-    dependentVariable: 'vertical position and fall time',
-    interactionPrompt: 'Run the comparison and watch the blue and coral trajectory trails. Focus on their vertical positions, not how far each travels.',
-    expectedEvidence: 'The faster ball travels roughly twice as far horizontally, while both balls have the same vertical position at each instant.'
-  };
-}
+export const misconceptionHypotheses = diagnosticQuestion.options.flatMap(option => {
+  if (option.interpretation.kind !== 'misconception') return [];
+  return [{
+    id: option.interpretation.misconceptionId,
+    title: option.interpretation.title,
+    explanation: option.interpretation.explanation
+  }];
+});
 
 function iso(now: Date | string): string {
   return typeof now === 'string' ? now : now.toISOString();
@@ -141,28 +143,83 @@ function questionOption(question: MasteryQuestion, optionId: string) {
   return option;
 }
 
+export function buildExplanatoryGenerationContext(
+  session: MasterySession,
+  learnerRequest: LearnerExplanationRequest
+): ExplanatoryGenerationContext {
+  if (session.stage !== 'diagnosed' || !session.diagnosticResponse || !session.diagnosis) {
+    throw new Error(`Cannot request an explanation during '${session.stage}'`);
+  }
+  const selectedHypothesisIsKnown = !learnerRequest.selectedHypothesisId
+    || misconceptionHypotheses.some(hypothesis => hypothesis.id === learnerRequest.selectedHypothesisId);
+  if (!selectedHypothesisIsKnown) {
+    throw new Error(`Unknown misconception hypothesis '${learnerRequest.selectedHypothesisId}'`);
+  }
+
+  const answeredOption = diagnosticQuestion.options.find(option => option.id === session.diagnosticResponse?.optionId);
+  const label = session.diagnosticResponse.uncertain
+    ? 'I am not sure yet.'
+    : answeredOption?.label;
+  if (!label) throw new Error(`Unknown diagnostic response '${session.diagnosticResponse.optionId}'`);
+
+  return {
+    attemptId: session.attemptId,
+    learningObjective: diagnosticQuestion.objective,
+    originalQuestion: {
+      id: diagnosticQuestion.id,
+      stem: diagnosticQuestion.stem,
+      prompt: diagnosticQuestion.prompt
+    },
+    learnerAnswer: {
+      optionId: session.diagnosticResponse.optionId,
+      label,
+      correct: session.diagnosticResponse.correct,
+      uncertain: session.diagnosticResponse.uncertain ?? false
+    },
+    diagnosis: session.diagnosis,
+    misconceptionHypotheses,
+    learnerRequest
+  };
+}
+
 export function submitDiagnosticAnswer(
   session: MasterySession,
   optionId: string,
   now: Date | string = new Date()
 ): MasterySession {
   if (session.stage !== 'diagnostic') throw new Error(`Cannot submit diagnostic answer during '${session.stage}'`);
-  const option = questionOption(diagnosticQuestion, optionId);
+  const isUncertain = optionId === UNCERTAIN_DIAGNOSTIC_OPTION_ID;
+  const option = isUncertain ? undefined : questionOption(diagnosticQuestion, optionId);
   const response = {
     questionId: diagnosticQuestion.id,
     optionId,
-    correct: optionId === diagnosticQuestion.correctOptionId
+    correct: !isUncertain && optionId === diagnosticQuestion.correctOptionId,
+    ...(isUncertain ? { uncertain: true } : {})
   };
+  const interpretation = option?.interpretation ?? uncertainInterpretation;
   const submitted = event(session, 'mastery.diagnostic.submitted', response, now);
   const withSubmitted = { ...session, events: [...session.events, submitted] };
-  const diagnosed = event(withSubmitted, 'mastery.diagnosis.identified', { interpretation: option.interpretation }, now);
+  const diagnosed = event(withSubmitted, 'mastery.diagnosis.identified', { interpretation }, now);
 
   return MasterySessionSchema.parse({
     ...session,
     stage: 'diagnosed',
     diagnosticResponse: response,
-    diagnosis: option.interpretation,
+    diagnosis: interpretation,
     events: [...withSubmitted.events, diagnosed]
+  });
+}
+
+export function requestExplanation(
+  session: MasterySession,
+  learnerRequest: LearnerExplanationRequest,
+  now: Date | string = new Date()
+): MasterySession {
+  const context = buildExplanatoryGenerationContext(session, learnerRequest);
+  return MasterySessionSchema.parse({
+    ...session,
+    explanationContext: context,
+    events: [...session.events, event(session, 'mastery.explanation.requested', { context }, now)]
   });
 }
 
@@ -194,6 +251,24 @@ export function markExperimentRun(
   });
 }
 
+export function markExperimentReset(
+  session: MasterySession,
+  now: Date | string = new Date()
+): MasterySession {
+  if (session.stage !== 'experiment-running') throw new Error(`Cannot reset experiment during '${session.stage}'`);
+  return MasterySessionSchema.parse({
+    ...session,
+    stage: 'experiment-ready',
+    events: [
+      ...session.events,
+      event(session, 'mastery.experiment.interacted', {
+        action: 'reset',
+        runNumber: Math.max(1, session.experimentRuns)
+      }, now)
+    ]
+  });
+}
+
 export function markExperimentObserved(
   session: MasterySession,
   evidence: ExperimentEvidence,
@@ -210,6 +285,22 @@ export function markExperimentObserved(
       ...session.events,
       event(session, 'mastery.experiment.observed', { experimentId: session.experiment.id, evidence }, now)
     ]
+  });
+}
+
+export function recordExplorationFollowUp(
+  session: MasterySession,
+  followUp: ExplorationFollowUp,
+  replacementExperiment?: ExplanatoryExperiment,
+  now: Date | string = new Date()
+): MasterySession {
+  if (!['experiment-ready', 'transfer'].includes(session.stage) || !session.experiment) {
+    throw new Error(`Cannot apply an exploration follow-up during '${session.stage}'`);
+  }
+  return MasterySessionSchema.parse({
+    ...session,
+    ...(replacementExperiment ? { experiment: replacementExperiment } : {}),
+    events: [...session.events, event(session, 'mastery.exploration.followup.applied', followUp, now)]
   });
 }
 

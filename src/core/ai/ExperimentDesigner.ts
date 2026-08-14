@@ -108,27 +108,37 @@ export class ExperimentDesigner {
         }
       );
     } else if (strategy === 'controlled_comparison') {
+      const comparisonActors = plan.entities.filter(entity => !entity.isStatic);
+      const secondEntityId = comparisonActors[1]?.id || `${entityId}-variant-2`;
+      const requestedComparison = plan.semanticDecomposition?.requestedComparisons[0];
       variants.push(
-        { id: 'variant-A', name: 'Variant A', color: '#3b82f6' },
-        { id: 'variant-B', name: 'Variant B (Modified)', color: '#f59e0b' }
+        { id: 'variant-A', name: comparisonActors[0]?.name || 'Variant A', color: '#3b82f6' },
+        { id: 'variant-B', name: comparisonActors[1]?.name || 'Variant B (Modified)', color: '#f59e0b' }
       );
 
-      independentVariables.push(plan.manipulableVariables[0]?.property || 'parameter');
+      independentVariables.push(requestedComparison?.variable || plan.manipulableVariables[0]?.property || 'parameter');
       dependentVariables.push('motion_response');
+      controlledVariables.push(...(requestedComparison?.controlledVariables || []));
 
       measurements.push({
         id: 'comparison.speed',
         name: 'Comparative Velocity Response',
         quantity: 'velocity',
-        targetEntities: [entityId, `${entityId}-variant-2`]
+        targetEntities: [entityId, secondEntityId]
       });
 
       visualizations.push(
         {
-          type: 'visual.measurementLabel',
-          sourceObservable: `${entityId}.velocity`,
-          label: 'Variant A Velocity',
-          unit: 'm/s'
+          type: 'visual.trajectoryTrail',
+          sourceObservable: `${entityId}.position`,
+          historySeconds: 8,
+          color: '#3b82f6'
+        },
+        {
+          type: 'visual.trajectoryTrail',
+          sourceObservable: `${secondEntityId}.position`,
+          historySeconds: 8,
+          color: '#f59e0b'
         }
       );
 
@@ -234,7 +244,7 @@ export class ExperimentDesigner {
       evidenceType = 'conservation';
       targetQuantities.push('total_momentum', 'kinetic_energy');
       interventionCandidates.push('mass_ratio', 'initial_speed');
-    } else if (lower.includes('compare') || lower.includes('heavy and light') || lower.includes('steep vs shallow') || lower.includes('different')) {
+    } else if ((decomp?.requestedComparisons.length ?? 0) > 0 || lower.includes('compare') || lower.includes('heavy and light') || lower.includes('steep vs shallow') || lower.includes('different')) {
       evidenceType = 'comparative_difference';
       targetQuantities.push('position', 'velocity');
       comparisonCandidates.push('mass', 'incline_angle', 'gravity');

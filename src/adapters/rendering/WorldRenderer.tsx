@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { WorldRuntime } from '../../core/runtime/WorldRuntime';
-import { AdjustAngleAffordance, EntityDefinition, VisualMeshCapability, ColliderCapability, VisualTrajectoryTrailCapability, readArticulatedAssemblyMetadata } from '../../core/document/schema';
+import { AdjustAngleAffordance, EntityDefinition, VisualMeshCapability, ColliderCapability, VisualTrajectoryTrailCapability, readArticulatedAssemblyMetadata, SpringCapability } from '../../core/document/schema';
 import { useAppStore } from '../../ui/store';
 import * as THREE from 'three';
 import { isLearnerSelectableEntity, visualMeshBlocksPointer } from '../input/EntityInteractionPolicy';
@@ -13,6 +13,7 @@ import { TransformControlsOverlay } from '../../components/TransformControlsOver
 import { usePhysicsPointerHandlers } from '../../components/PhysicsPointerInteraction';
 import { PhysicsPointerInteraction } from '../../components/PhysicsPointerOverlay';
 import { ProjectionGestureOverlay } from '../../components/ProjectionGestureOverlay';
+import { projectSpringEndpoints } from './SpringProjection';
 
 interface WorldRendererProps {
   runtime: WorldRuntime;
@@ -35,6 +36,11 @@ export function WorldRenderer({ runtime }: WorldRendererProps) {
       .filter((cap): cap is VisualTrajectoryTrailCapability => cap.type === 'visual.trajectoryTrail')
       .map(capability => ({ entity, capability }))
   );
+  const springCapabilities = entities.flatMap(entity =>
+    entity.capabilities
+      .filter((cap): cap is SpringCapability => cap.type === 'physics.spring')
+      .map(capability => ({ entityId: entity.id, capability }))
+  );
 
   return (
     <>
@@ -49,6 +55,15 @@ export function WorldRenderer({ runtime }: WorldRendererProps) {
         <TrajectoryTrailView
           key={`${entity.id}:${capability.id}`}
           entityId={entity.id}
+          capability={capability}
+          runtime={runtime}
+        />
+      ))}
+
+      {springCapabilities.map(({ entityId, capability }) => (
+        <SpringCableView
+          key={`${entityId}:${capability.id}`}
+          entityId={entityId}
           capability={capability}
           runtime={runtime}
         />
@@ -632,8 +647,6 @@ function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
           </group>
         );
       })}
-
-      <SpringCableView entity={entity} runtime={runtime} />
     </group>
   );
 }
@@ -745,42 +758,32 @@ function ExperimentVariantLabel({
   );
 }
 
-import { SpringCapability } from '../../core/document/schema';
-
-function SpringCableView({ entity, runtime }: { entity: EntityDefinition, runtime: WorldRuntime }) {
+function SpringCableView({
+  entityId,
+  capability,
+  runtime
+}: {
+  entityId: string;
+  capability: SpringCapability;
+  runtime: WorldRuntime;
+}) {
   const lineRef = useRef<THREE.Line>(null);
 
   useFrame(() => {
-    if (!lineRef.current || !runtime.physics) return;
-
-    const springCap = entity.capabilities.find((c: any) => c.type === 'physics.spring') as SpringCapability | undefined;
-    if (!springCap) return;
-
-    const transformA = runtime.physics.getTransform(entity.id);
-    if (!transformA) return;
-
-    let targetPos: [number, number, number] | undefined = undefined;
-    if (springCap.targetEntityId && runtime.physics) {
-      const transformB = runtime.physics.getTransform(springCap.targetEntityId);
-      if (transformB) targetPos = transformB.position;
-    } else if (springCap.targetPoint) {
-      targetPos = springCap.targetPoint;
+    const line = lineRef.current;
+    if (!line) return;
+    line.frustumCulled = false;
+    const endpoints = projectSpringEndpoints(runtime, entityId, capability);
+    if (!endpoints || new THREE.Vector3(...endpoints.start).distanceTo(new THREE.Vector3(...endpoints.end)) < 1e-8) {
+      line.visible = false;
+      return;
     }
 
-    if (targetPos) {
-      const posArr = new Float32Array([
-        0, 0, 0,
-        targetPos[0] - transformA.position[0],
-        targetPos[1] - transformA.position[1],
-        targetPos[2] - transformA.position[2]
-      ]);
-      lineRef.current.geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-      lineRef.current.geometry.attributes.position.needsUpdate = true;
-    }
+    line.visible = true;
+    const positions = new Float32Array([...endpoints.start, ...endpoints.end]);
+    line.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    line.geometry.attributes.position.needsUpdate = true;
   });
-
-  const springCap = entity.capabilities.find((c: any) => c.type === 'physics.spring');
-  if (!springCap) return null;
 
   return (
     <line ref={lineRef as any}>

@@ -24,9 +24,17 @@ export const MisconceptionInterpretationSchema = z.object({
   explanation: z.string().min(1)
 });
 
+export const UncertainInterpretationSchema = z.object({
+  kind: z.literal('uncertain'),
+  conceptId: z.string().min(1),
+  title: z.string().min(1),
+  explanation: z.string().min(1)
+});
+
 export const AnswerInterpretationSchema = z.discriminatedUnion('kind', [
   ConceptInterpretationSchema,
-  MisconceptionInterpretationSchema
+  MisconceptionInterpretationSchema,
+  UncertainInterpretationSchema
 ]);
 
 export const QuestionOptionSchema = z.object({
@@ -57,25 +65,105 @@ export const MasteryQuestionSchema = z.object({
 export const ExplanatoryExperimentSchema = z.object({
   id: z.string().min(1),
   worldDocumentId: z.string().min(1),
-  strategy: z.literal('controlled_comparison'),
+  title: z.string().min(1).optional(),
+  strategy: z.enum([
+    'direct_observation',
+    'controlled_comparison',
+    'perturbation_comparison',
+    'parameter_sweep',
+    'threshold_comparison',
+    'conservation_tracking',
+    'trajectory_comparison'
+  ]),
   explanatoryGoal: z.string().min(1),
   controlledVariables: z.array(z.string().min(1)).min(1),
   independentVariable: z.string().min(1),
   dependentVariable: z.string().min(1),
   interactionPrompt: z.string().min(1),
-  expectedEvidence: z.string().min(1)
+  expectedEvidence: z.string().min(1),
+  variants: z.array(z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    color: z.string().min(1).optional()
+  })).optional(),
+  generationPrompt: z.string().min(1).optional()
 });
 
 export const LearnerResponseSchema = z.object({
   questionId: z.string().min(1),
   optionId: z.string().min(1),
-  correct: z.boolean()
+  correct: z.boolean(),
+  uncertain: z.boolean().optional()
 });
 
-export const ExperimentEvidenceSchema = z.object({
+export const MisconceptionHypothesisSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  explanation: z.string().min(1)
+});
+
+export const LearnerExplanationRequestSchema = z.object({
+  selectedHypothesisId: z.string().min(1).optional(),
+  confusionText: z.string().trim().max(1000).optional()
+});
+
+export const ExplanatoryGenerationContextSchema = z.object({
+  attemptId: z.string().min(1),
+  learningObjective: z.string().min(1),
+  originalQuestion: z.object({
+    id: z.string().min(1),
+    stem: z.string().min(1),
+    prompt: z.string().min(1)
+  }),
+  learnerAnswer: z.object({
+    optionId: z.string().min(1),
+    label: z.string().min(1),
+    correct: z.boolean(),
+    uncertain: z.boolean()
+  }),
+  diagnosis: AnswerInterpretationSchema,
+  misconceptionHypotheses: z.array(MisconceptionHypothesisSchema).min(1),
+  learnerRequest: LearnerExplanationRequestSchema
+});
+
+const LegacyProjectileEvidenceSchema = z.object({
   verticalSeparationMeters: z.number().nonnegative(),
   fastHorizontalTravelMeters: z.number().nonnegative(),
   slowHorizontalTravelMeters: z.number().nonnegative()
+});
+
+export const ExperimentObservationSchema = z.object({
+  entityId: z.string().min(1),
+  label: z.string().min(1),
+  initialPositionMeters: z.tuple([z.number(), z.number(), z.number()]),
+  currentPositionMeters: z.tuple([z.number(), z.number(), z.number()]),
+  displacementMeters: z.number().nonnegative()
+});
+
+export const ExperimentComparisonSchema = z.object({
+  firstEntityId: z.string().min(1),
+  secondEntityId: z.string().min(1),
+  verticalSeparationMeters: z.number().nonnegative(),
+  horizontalSeparationMeters: z.number().nonnegative()
+});
+
+export const DynamicExperimentEvidenceSchema = z.object({
+  summary: z.string().min(1),
+  observations: z.array(ExperimentObservationSchema).min(1),
+  comparisons: z.array(ExperimentComparisonSchema)
+});
+
+export const ExperimentEvidenceSchema = z.union([
+  DynamicExperimentEvidenceSchema,
+  LegacyProjectileEvidenceSchema
+]);
+
+export const ExplorationFollowUpSchema = z.object({
+  prompt: z.string().trim().min(1).max(1000),
+  outcome: z.enum(['command', 'regenerated-world']),
+  commandType: z.string().min(1).optional(),
+  worldDocumentId: z.string().min(1).optional(),
+  responseText: z.string().optional()
 });
 
 export const MasteryAssessmentSchema = z.object({
@@ -106,6 +194,10 @@ export const MasteryEventSchema = z.discriminatedUnion('type', [
     data: z.object({ interpretation: AnswerInterpretationSchema })
   }),
   EventEnvelopeSchema.extend({
+    type: z.literal('mastery.explanation.requested'),
+    data: z.object({ context: ExplanatoryGenerationContextSchema })
+  }),
+  EventEnvelopeSchema.extend({
     type: z.literal('mastery.experiment.generated'),
     data: z.object({ experiment: ExplanatoryExperimentSchema })
   }),
@@ -116,6 +208,10 @@ export const MasteryEventSchema = z.discriminatedUnion('type', [
   EventEnvelopeSchema.extend({
     type: z.literal('mastery.experiment.observed'),
     data: z.object({ experimentId: z.string().min(1), evidence: ExperimentEvidenceSchema })
+  }),
+  EventEnvelopeSchema.extend({
+    type: z.literal('mastery.exploration.followup.applied'),
+    data: ExplorationFollowUpSchema
   }),
   EventEnvelopeSchema.extend({
     type: z.literal('mastery.transfer.submitted'),
@@ -135,6 +231,7 @@ export const MasterySessionSchema = z.object({
   transferQuestionId: z.string().min(1),
   diagnosticResponse: LearnerResponseSchema.optional(),
   diagnosis: AnswerInterpretationSchema.optional(),
+  explanationContext: ExplanatoryGenerationContextSchema.optional(),
   experiment: ExplanatoryExperimentSchema.optional(),
   experimentRuns: z.number().int().nonnegative(),
   evidence: ExperimentEvidenceSchema.optional(),
@@ -148,7 +245,11 @@ export type AnswerInterpretation = z.infer<typeof AnswerInterpretationSchema>;
 export type MasteryQuestion = z.infer<typeof MasteryQuestionSchema>;
 export type ExplanatoryExperiment = z.infer<typeof ExplanatoryExperimentSchema>;
 export type LearnerResponse = z.infer<typeof LearnerResponseSchema>;
+export type LearnerExplanationRequest = z.infer<typeof LearnerExplanationRequestSchema>;
+export type ExplanatoryGenerationContext = z.infer<typeof ExplanatoryGenerationContextSchema>;
 export type ExperimentEvidence = z.infer<typeof ExperimentEvidenceSchema>;
+export type DynamicExperimentEvidence = z.infer<typeof DynamicExperimentEvidenceSchema>;
+export type ExplorationFollowUp = z.infer<typeof ExplorationFollowUpSchema>;
 export type MasteryAssessment = z.infer<typeof MasteryAssessmentSchema>;
 export type MasteryEvent = z.infer<typeof MasteryEventSchema>;
 export type MasterySession = z.infer<typeof MasterySessionSchema>;

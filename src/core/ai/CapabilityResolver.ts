@@ -23,6 +23,12 @@ export class CapabilityResolver {
     const resolvedEntities: ResolvedEntity[] = [];
     const firstVariant = plan.experimentDesign?.variants?.[0];
     const secondVariant = plan.experimentDesign?.variants?.[1];
+    const explicitComparisonActors = plan.entities.filter(entity => !entity.isStatic && !entity.articulation);
+    const comparisonAlreadyRealized = Boolean(
+      secondVariant
+      && plan.semanticDecomposition?.requestedComparisons.length
+      && explicitComparisonActors.length >= 2
+    );
 
     // 1. Resolve Base Variant Entities
     for (const entitySpec of plan.entities) {
@@ -166,7 +172,7 @@ export class CapabilityResolver {
 
     // 2. Experimental Strategy Assembly Cloning (e.g. Variant B for perturbation_comparison)
     const variantIdMap = new Map<string, string>();
-    if (secondVariant) {
+    if (secondVariant && !comparisonAlreadyRealized) {
       const dynamicEntities = plan.entities.filter(e => !e.isStatic && e.id !== 'seabed' && e.id !== 'ground-floor' && e.id !== 'fluid-medium');
       const dynamicAssemblyIds = new Set(dynamicEntities.map(entity => entity.articulation?.assemblyId).filter((id): id is string => Boolean(id)));
       const variantSourceSpecs = plan.entities.filter(entity =>
@@ -263,7 +269,7 @@ export class CapabilityResolver {
     // 3. Resolve Relationships into Capabilities (Joints, Springs, Forces)
     const relsToProcess = [...plan.relationships];
     // If Variant B exists, duplicate relationships for Variant B
-    if (secondVariant) {
+    if (secondVariant && !comparisonAlreadyRealized) {
       for (const rel of plan.relationships) {
         const clonedSource = variantIdMap.get(rel.sourceEntityId);
         if (clonedSource) {

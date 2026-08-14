@@ -48,7 +48,15 @@ const vectorTestDoc: CanonicalWorldDocument = {
       }
     }
   },
-  installedModules: []
+  installedModules: [{
+    installationId: 'inst-box-1-velocity',
+    moduleId: 'lens.velocityVector',
+    moduleVersion: '1.0.0',
+    bindings: { target: 'box-1' },
+    configuration: {},
+    installedAtRevision: 0,
+    owns: { observables: [], presentations: [], interactions: [], challenges: [] }
+  }]
 };
 
 describe("3D Vector Overlay Math & Descriptor Calculations", () => {
@@ -103,6 +111,25 @@ describe("3D Vector Overlay Math & Descriptor Calculations", () => {
     expect(velDesc?.direction.z).toBeCloseTo(0.0);
     expect(velDesc?.color).toBe('#00f0ff');
     expect(velDesc?.unit).toBe('m/s');
+  });
+
+  it("keeps velocity presentation scoped to the installed lens binding", () => {
+    const runtime = new WorldRuntime({ ...vectorTestDoc, installedModules: [] });
+    runtime.setPhysicsAdapter({
+      async initialize() {},
+      reconcile() {},
+      step() {},
+      getTransform() { return { position: [0, 2, 0], rotation: [0, 0, 0, 1] }; },
+      getVelocity() { return [3, 4, 0]; },
+      getPhysicsState() { return { position: [0, 2, 0], rotation: [0, 0, 0, 1], linearVelocity: [3, 4, 0], angularVelocity: [0, 0, 0] }; },
+      setPhysicsState() {},
+      resetForces() {},
+      applyCommand() {},
+      reset() {},
+      dispose() {}
+    });
+
+    expect(computeVectorDescriptors(runtime).some(descriptor => descriptor.category === 'velocity')).toBe(false);
   });
 
   it("transforms thruster local attachment and local direction into world space via quaternion", () => {

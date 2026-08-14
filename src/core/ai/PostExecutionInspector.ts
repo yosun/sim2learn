@@ -162,8 +162,12 @@ export class PostExecutionInspector {
       return results;
     }
 
-    // Probe the primary manipulable variable on a dynamic entity
-    const targetVar = plan.manipulableVariables[0];
+    // Prefer a variable the adapter can intervene on directly. The previous
+    // implementation reported a mass probe while scaling velocity, often after
+    // the body had settled to zero, so its claimed causal test was neither
+    // semantically aligned nor deterministic.
+    const targetVar = plan.manipulableVariables.find(variable => variable.property === 'velocity')
+      || plan.manipulableVariables[0];
     const primaryDynamicEntityId = plan.entities.find(e => !e.isStatic)?.id || Object.keys(runtime.document.entities).find(id => {
       const rb = runtime.document.entities[id]?.capabilities.find(c => c.type === 'physics.rigidBody');
       return rb && !rb.isStatic;
@@ -183,10 +187,21 @@ export class PostExecutionInspector {
 
     const baseState = runtime.physics.getPhysicsState ? runtime.physics.getPhysicsState(targetEntityId) : undefined;
     const baseVel = baseState?.linearVelocity || [0, 0, 0];
+    const declaredVelocity = targetVar.property === 'velocity' && typeof targetVar.initialValue === 'number'
+      ? Math.abs(targetVar.initialValue)
+      : undefined;
+    const horizontalMagnitude = Math.hypot(baseVel[0], baseVel[2]);
+    const probeMagnitude = declaredVelocity && declaredVelocity > 0.05
+      ? declaredVelocity
+      : horizontalMagnitude;
+    const horizontalDirection: [number, number] = horizontalMagnitude > 1e-6
+      ? [baseVel[0] / horizontalMagnitude, baseVel[2] / horizontalMagnitude]
+      : [1, 0];
 
     for (const factor of probeFactors) {
-      // Create cloned state with scaled parameter
-      const probedVel: [number, number, number] = [baseVel[0] * factor, baseVel[1] * factor, baseVel[2] * factor];
+      const probedVel: [number, number, number] = targetVar.property === 'velocity'
+        ? [horizontalDirection[0] * probeMagnitude * factor, baseVel[1], horizontalDirection[1] * probeMagnitude * factor]
+        : [baseVel[0] * factor, baseVel[1] * factor, baseVel[2] * factor];
       
       if (runtime.physics.setPhysicsState && baseState) {
         runtime.physics.setPhysicsState(targetEntityId, {
