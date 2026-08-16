@@ -28,7 +28,7 @@ export class WorldPlanner {
   public static async generatePlan(
     prompt: string,
     apiKey?: string,
-    modelName: string = 'gemini-3.6-flash'
+    modelName: string = 'gemini-3.7-flash'
   ): Promise<WorldPlan> {
     if (!prompt || !prompt.trim()) {
       throw new Error('Prompt cannot be empty');

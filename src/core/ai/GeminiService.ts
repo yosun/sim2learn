@@ -214,7 +214,7 @@ export class GeminiService {
   public static async processUserPrompt(
     history: ChatMessage[],
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.6-flash"
+    modelName: string = "gemini-3.7-flash"
   ): Promise<GeminiResponse> {
     if (!history || history.length === 0) {
       throw new TypeError("Cannot read properties of undefined (reading 'content')");
@@ -328,7 +328,7 @@ export class GeminiService {
     apiKey: string,
     history: ChatMessage[],
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.6-flash"
+    modelName: string = "gemini-3.7-flash"
   ): Promise<GeminiResponse | null> {
     const entitiesSummary = Object.values(document.entities).map(e => `${e.id} (${e.name})`).join(', ');
     const modulesSummary = Object.keys(ModuleRegistry).join(', ');
@@ -578,7 +578,7 @@ If no command or world modification is needed, respond conversationally with tex
   public static async parseIntentFallbackAsync(
     prompt: string,
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.6-flash",
+    modelName: string = "gemini-3.7-flash",
     apiKey?: string
   ): Promise<GeminiResponse> {
     const lower = prompt.toLowerCase();
@@ -630,7 +630,7 @@ If no command or world modification is needed, respond conversationally with tex
   private static parseIntentFallback(
     prompt: string,
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.6-flash"
+    modelName: string = "gemini-3.7-flash"
   ): GeminiResponse {
     const lower = prompt.toLowerCase();
 

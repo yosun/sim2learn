@@ -46,7 +46,7 @@ describe('Live Gemini product loop across representative prompts', () => {
       expect(initialLoad.success).toBe(true);
 
       const history = [{ role: 'user' as const, content: item.prompt }];
-      const response = await GeminiService.processUserPrompt(history, initialLoad.runtime!.document, 'gemini-3.6-flash');
+      const response = await GeminiService.processUserPrompt(history, initialLoad.runtime!.document, 'gemini-3.7-flash');
       assertLiveModelWasUsed(response);
 
       expect(response.newWorldDocument).toBeDefined();

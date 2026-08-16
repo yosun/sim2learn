@@ -1,99 +1,45 @@
 import {
-  AnswerInterpretation,
+  ClarificationNeeded,
   ExplanatoryGenerationContext,
   ExperimentEvidence,
   ExplanatoryExperiment,
   ExplorationFollowUp,
+  FollowUpClassificationTrace,
   LearnerExplanationRequest,
   MasteryAssessment,
   MasteryEvent,
   MasteryQuestion,
-  MasteryQuestionSchema,
   MasterySession,
   MasterySessionSchema
 } from './schema';
+import {
+  CurriculumRegistry,
+  MasteryCurriculumItem,
+  projectileMotionCurriculum
+} from './curriculum';
 
-const CONCEPT_ID = 'projectile-motion.independent-components';
 export const UNCERTAIN_DIAGNOSTIC_OPTION_ID = 'uncertain';
 
-const conceptInterpretation: AnswerInterpretation = {
-  kind: 'concept',
-  conceptId: CONCEPT_ID,
-  title: 'Independent motion components',
-  explanation: 'You treated vertical fall time as independent of horizontal speed when air resistance is ignored.'
-};
+// Default / baseline exports for backward compatibility
+export const diagnosticQuestion = projectileMotionCurriculum.diagnosticQuestion;
+export const transferQuestion = projectileMotionCurriculum.transferQuestion;
+export const misconceptionHypotheses = projectileMotionCurriculum.misconceptionHypotheses;
 
-const coupledSpeedMisconception: AnswerInterpretation = {
-  kind: 'misconception',
-  conceptId: CONCEPT_ID,
-  misconceptionId: 'projectile-motion.horizontal-speed-changes-fall-time',
-  title: 'Horizontal speed changes fall time',
-  explanation: 'Your answer couples horizontal speed to vertical acceleration. Gravity changes the vertical velocity equally for both balls.'
-};
+function resolveCurriculum(
+  sessionOrQuestionId?: MasterySession | string,
+  explicitCurriculum?: MasteryCurriculumItem
+): MasteryCurriculumItem {
+  if (explicitCurriculum) return explicitCurriculum;
+  if (!sessionOrQuestionId) return projectileMotionCurriculum;
 
-const distanceCompletionMisconception: AnswerInterpretation = {
-  kind: 'misconception',
-  conceptId: CONCEPT_ID,
-  misconceptionId: 'projectile-motion.must-complete-horizontal-distance',
-  title: 'A projectile must finish its horizontal trip',
-  explanation: 'Your answer treats landing like completing a path. Landing occurs when vertical position reaches the ground, regardless of horizontal distance.'
-};
+  const questionId = typeof sessionOrQuestionId === 'string'
+    ? sessionOrQuestionId
+    : sessionOrQuestionId.entryQuestionId;
 
-const insufficientDataMisconception: AnswerInterpretation = {
-  kind: 'misconception',
-  conceptId: CONCEPT_ID,
-  misconceptionId: 'projectile-motion.requires-extra-properties',
-  title: 'Extra properties determine fall time',
-  explanation: 'For equal release height and zero initial vertical velocity, gravity fixes the fall time; mass and horizontal speed are not needed.'
-};
-
-const uncertainInterpretation: AnswerInterpretation = {
-  kind: 'uncertain',
-  conceptId: CONCEPT_ID,
-  title: 'Uncertain prediction',
-  explanation: 'You have not committed to a causal explanation yet. Choose a possibility below or describe what feels unclear.'
-};
-
-export const diagnosticQuestion: MasteryQuestion = MasteryQuestionSchema.parse({
-  id: 'gre.projectile.horizontal-speed.01',
-  kind: 'diagnostic',
-  source: 'Worldmatica GRE Physics prototype',
-  stem: 'Two identical balls leave the edge of the same cliff at the same instant. Ball A is launched horizontally at speed v; Ball B is launched horizontally at speed 2v. Air resistance is negligible.',
-  prompt: 'Which ball reaches the ground first?',
-  objective: 'Predict vertical motion independently from horizontal motion.',
-  correctOptionId: 'same-time',
-  options: [
-    { id: 'ball-b', label: 'Ball B, because it is moving faster.', interpretation: coupledSpeedMisconception },
-    { id: 'ball-a', label: 'Ball A, because it travels a shorter horizontal distance.', interpretation: distanceCompletionMisconception },
-    { id: 'same-time', label: 'They reach the ground at the same time.', interpretation: conceptInterpretation },
-    { id: 'need-more-data', label: 'There is not enough information without their masses.', interpretation: insufficientDataMisconception }
-  ]
-});
-
-export const transferQuestion: MasteryQuestion = MasteryQuestionSchema.parse({
-  id: 'gre.projectile.aircraft-transfer.01',
-  kind: 'transfer',
-  source: 'Worldmatica GRE Physics prototype',
-  stem: 'At the same instant, one package is released from an airplane moving horizontally and an identical package is released from a hovering aircraft at the same altitude. Both have zero initial vertical velocity, and air resistance is negligible.',
-  prompt: 'Compared with the package from the hovering aircraft, when does the airplane package reach the ground?',
-  objective: 'Transfer component independence to a novel projectile context.',
-  correctOptionId: 'same-time',
-  options: [
-    { id: 'earlier', label: 'Earlier, because its total speed is greater.', interpretation: coupledSpeedMisconception },
-    { id: 'later', label: 'Later, because it follows a longer path.', interpretation: distanceCompletionMisconception },
-    { id: 'same-time', label: 'At the same time.', interpretation: conceptInterpretation },
-    { id: 'need-mass', label: 'It depends on the package masses.', interpretation: insufficientDataMisconception }
-  ]
-});
-
-export const misconceptionHypotheses = diagnosticQuestion.options.flatMap(option => {
-  if (option.interpretation.kind !== 'misconception') return [];
-  return [{
-    id: option.interpretation.misconceptionId,
-    title: option.interpretation.title,
-    explanation: option.interpretation.explanation
-  }];
-});
+  return CurriculumRegistry.getByQuestionId(questionId)
+    ?? CurriculumRegistry.getById(questionId)
+    ?? projectileMotionCurriculum;
+}
 
 function iso(now: Date | string): string {
   return typeof now === 'string' ? now : now.toISOString();
@@ -119,21 +65,42 @@ function event<T extends MasteryEvent['type']>(
 }
 
 export function createMasterySession(
-  attemptId = `mastery-${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`,
-  now: Date | string = new Date()
+  param1?: string | MasteryCurriculumItem,
+  param2?: Date | string | MasteryCurriculumItem,
+  param3?: Date | string
 ): MasterySession {
+  let curriculum: MasteryCurriculumItem = projectileMotionCurriculum;
+  let attemptId: string = `mastery-${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
+  let now: Date | string = new Date();
+
+  if (typeof param1 === 'object' && param1 !== null && 'diagnosticQuestion' in param1) {
+    curriculum = param1;
+    if (typeof param2 === 'string') attemptId = param2;
+    if (param3 !== undefined) now = param3;
+  } else {
+    if (typeof param1 === 'string') attemptId = param1;
+    if (param2 !== undefined) {
+      if (typeof param2 === 'object' && 'diagnosticQuestion' in param2) {
+        curriculum = param2;
+        if (param3 !== undefined) now = param3;
+      } else {
+        now = param2;
+      }
+    }
+  }
+
   const base = {
     schemaVersion: '1.0.0' as const,
     attemptId,
     stage: 'diagnostic' as const,
-    entryQuestionId: diagnosticQuestion.id,
-    transferQuestionId: transferQuestion.id,
+    entryQuestionId: curriculum.diagnosticQuestion.id,
+    transferQuestionId: curriculum.transferQuestion.id,
     experimentRuns: 0,
     events: [] as MasteryEvent[]
   };
   return MasterySessionSchema.parse({
     ...base,
-    events: [event(base, 'mastery.session.started', { entryQuestionId: diagnosticQuestion.id }, now)]
+    events: [event(base, 'mastery.session.started', { entryQuestionId: curriculum.diagnosticQuestion.id }, now)]
   });
 }
 
@@ -145,18 +112,24 @@ function questionOption(question: MasteryQuestion, optionId: string) {
 
 export function buildExplanatoryGenerationContext(
   session: MasterySession,
-  learnerRequest: LearnerExplanationRequest
+  learnerRequest: LearnerExplanationRequest,
+  curriculum?: MasteryCurriculumItem
 ): ExplanatoryGenerationContext {
   if (session.stage !== 'diagnosed' || !session.diagnosticResponse || !session.diagnosis) {
     throw new Error(`Cannot request an explanation during '${session.stage}'`);
   }
+
+  const activeCurriculum = resolveCurriculum(session, curriculum);
+  const activeDiagnostic = activeCurriculum.diagnosticQuestion;
+  const activeHypotheses = activeCurriculum.misconceptionHypotheses;
+
   const selectedHypothesisIsKnown = !learnerRequest.selectedHypothesisId
-    || misconceptionHypotheses.some(hypothesis => hypothesis.id === learnerRequest.selectedHypothesisId);
+    || activeHypotheses.some(hypothesis => hypothesis.id === learnerRequest.selectedHypothesisId);
   if (!selectedHypothesisIsKnown) {
     throw new Error(`Unknown misconception hypothesis '${learnerRequest.selectedHypothesisId}'`);
   }
 
-  const answeredOption = diagnosticQuestion.options.find(option => option.id === session.diagnosticResponse?.optionId);
+  const answeredOption = activeDiagnostic.options.find(option => option.id === session.diagnosticResponse?.optionId);
   const label = session.diagnosticResponse.uncertain
     ? 'I am not sure yet.'
     : answeredOption?.label;
@@ -164,11 +137,11 @@ export function buildExplanatoryGenerationContext(
 
   return {
     attemptId: session.attemptId,
-    learningObjective: diagnosticQuestion.objective,
+    learningObjective: activeDiagnostic.objective,
     originalQuestion: {
-      id: diagnosticQuestion.id,
-      stem: diagnosticQuestion.stem,
-      prompt: diagnosticQuestion.prompt
+      id: activeDiagnostic.id,
+      stem: activeDiagnostic.stem,
+      prompt: activeDiagnostic.prompt
     },
     learnerAnswer: {
       optionId: session.diagnosticResponse.optionId,
@@ -177,7 +150,7 @@ export function buildExplanatoryGenerationContext(
       uncertain: session.diagnosticResponse.uncertain ?? false
     },
     diagnosis: session.diagnosis,
-    misconceptionHypotheses,
+    misconceptionHypotheses: activeHypotheses,
     learnerRequest
   };
 }
@@ -185,18 +158,28 @@ export function buildExplanatoryGenerationContext(
 export function submitDiagnosticAnswer(
   session: MasterySession,
   optionId: string,
-  now: Date | string = new Date()
+  now: Date | string = new Date(),
+  curriculum?: MasteryCurriculumItem
 ): MasterySession {
   if (session.stage !== 'diagnostic') throw new Error(`Cannot submit diagnostic answer during '${session.stage}'`);
+  const activeCurriculum = resolveCurriculum(session, curriculum);
+  const activeDiagnostic = activeCurriculum.diagnosticQuestion;
+
   const isUncertain = optionId === UNCERTAIN_DIAGNOSTIC_OPTION_ID;
-  const option = isUncertain ? undefined : questionOption(diagnosticQuestion, optionId);
+  const option = isUncertain ? undefined : questionOption(activeDiagnostic, optionId);
   const response = {
-    questionId: diagnosticQuestion.id,
+    questionId: activeDiagnostic.id,
     optionId,
-    correct: !isUncertain && optionId === diagnosticQuestion.correctOptionId,
+    correct: !isUncertain && optionId === activeDiagnostic.correctOptionId,
     ...(isUncertain ? { uncertain: true } : {})
   };
-  const interpretation = option?.interpretation ?? uncertainInterpretation;
+  const fallbackUncertain = activeCurriculum.uncertainInterpretation ?? {
+    kind: 'uncertain' as const,
+    conceptId: activeCurriculum.conceptId,
+    title: 'Uncertain prediction',
+    explanation: 'You have not committed to a causal explanation yet.'
+  };
+  const interpretation = option?.interpretation ?? fallbackUncertain;
   const submitted = event(session, 'mastery.diagnostic.submitted', response, now);
   const withSubmitted = { ...session, events: [...session.events, submitted] };
   const diagnosed = event(withSubmitted, 'mastery.diagnosis.identified', { interpretation }, now);
@@ -213,9 +196,10 @@ export function submitDiagnosticAnswer(
 export function requestExplanation(
   session: MasterySession,
   learnerRequest: LearnerExplanationRequest,
-  now: Date | string = new Date()
+  now: Date | string = new Date(),
+  curriculum?: MasteryCurriculumItem
 ): MasterySession {
-  const context = buildExplanatoryGenerationContext(session, learnerRequest);
+  const context = buildExplanatoryGenerationContext(session, learnerRequest, curriculum);
   return MasterySessionSchema.parse({
     ...session,
     explanationContext: context,
@@ -288,6 +272,26 @@ export function markExperimentObserved(
   });
 }
 
+export function recordClarificationRequested(
+  session: MasterySession,
+  prompt: string,
+  clarification: ClarificationNeeded,
+  now: Date | string = new Date(),
+  classification?: FollowUpClassificationTrace
+): MasterySession {
+  if (!['experiment-ready', 'transfer'].includes(session.stage)) {
+    throw new Error(`Cannot request clarification during '${session.stage}'`);
+  }
+  return MasterySessionSchema.parse({
+    ...session,
+    events: [...session.events, event(session, 'mastery.exploration.clarification.requested', {
+      prompt,
+      clarification,
+      ...(classification ? { classification } : {})
+    }, now)]
+  });
+}
+
 export function recordExplorationFollowUp(
   session: MasterySession,
   followUp: ExplorationFollowUp,
@@ -340,16 +344,20 @@ function assess(preCorrect: boolean, postCorrect: boolean): MasteryAssessment {
 export function submitTransferAnswer(
   session: MasterySession,
   optionId: string,
-  now: Date | string = new Date()
+  now: Date | string = new Date(),
+  curriculum?: MasteryCurriculumItem
 ): MasterySession {
   if (session.stage !== 'transfer' || !session.diagnosticResponse) {
     throw new Error(`Cannot submit transfer answer during '${session.stage}'`);
   }
-  questionOption(transferQuestion, optionId);
+  const activeCurriculum = resolveCurriculum(session, curriculum);
+  const activeTransfer = activeCurriculum.transferQuestion;
+
+  questionOption(activeTransfer, optionId);
   const response = {
-    questionId: transferQuestion.id,
+    questionId: activeTransfer.id,
     optionId,
-    correct: optionId === transferQuestion.correctOptionId
+    correct: optionId === activeTransfer.correctOptionId
   };
   const submitted = event(session, 'mastery.transfer.submitted', response, now);
   const withSubmitted = { ...session, events: [...session.events, submitted] };

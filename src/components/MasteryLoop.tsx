@@ -1,29 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FlaskConical, MessageCircleQuestion, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, FlaskConical, HelpCircle, MessageCircleQuestion, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { logger } from '../core/logging/Logger';
 import { captureExperimentEvidence, captureExperimentStart } from '../core/mastery/evidence';
 import {
-  deriveExperimentAfterRegeneration,
+  buildActiveExperimentContext,
   generateExplanatoryWorld,
-  requestExplorationFollowUp
+  requestExplorationFollowUpStructured
 } from '../core/mastery/explanatoryGeneration';
 import {
+  ExperimentModifier
+} from '../core/mastery/ExperimentModification';
+import {
   createMasterySession,
-  diagnosticQuestion,
   markExperimentGenerated,
   markExperimentObserved,
   markExperimentReset,
   markExperimentRun,
-  misconceptionHypotheses,
+  recordClarificationRequested,
   recordExplorationFollowUp,
   requestExplanation,
   submitDiagnosticAnswer,
   submitTransferAnswer,
-  transferQuestion,
   UNCERTAIN_DIAGNOSTIC_OPTION_ID
 } from '../core/mastery/firstLoop';
+import {
+  ALL_CURRICULUM_FIXTURES,
+  CurriculumRegistry
+} from '../core/mastery/curriculum';
 import { persistMasterySession } from '../core/mastery/persistence';
-import { MasteryQuestion, MasterySession } from '../core/mastery/schema';
+import {
+  ClarificationNeeded,
+  ExperimentModificationIntent,
+  IntentClassificationResult,
+  MasteryQuestion,
+  MasterySession
+} from '../core/mastery/schema';
 import { replaceWorld, WorldRuntime } from '../core/runtime/WorldRuntime';
 import { useAppStore } from '../ui/store';
 import './MasteryLoop.css';
@@ -129,6 +140,19 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
   const [followUpStatus, setFollowUpStatus] = useState<string | null>(null);
   const [isApplyingFollowUp, setIsApplyingFollowUp] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const sampleIntervalRef = useRef<number | null>(null);
+  const telemetryHistoryRef = useRef<any[]>([]);
+
+  const activeCurriculum = CurriculumRegistry.getByQuestionId(session.entryQuestionId) ?? ALL_CURRICULUM_FIXTURES[0];
+  const activeDiagnosticQuestion = activeCurriculum.diagnosticQuestion;
+  const activeTransferQuestion = activeCurriculum.transferQuestion;
+  const activeMisconceptions = activeCurriculum.misconceptionHypotheses;
+
+  const [clarificationState, setClarificationState] = useState<{
+    prompt: string;
+    clarification: ClarificationNeeded;
+    classification: IntentClassificationResult;
+  } | null>(null);
 
   useEffect(() => {
     try {
@@ -143,11 +167,12 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (sampleIntervalRef.current !== null) window.clearInterval(sampleIntervalRef.current);
   }, []);
 
   const answerDiagnostic = (optionId: string) => {
     setSession(current => {
-      const next = submitDiagnosticAnswer(current, optionId);
+      const next = submitDiagnosticAnswer(current, optionId, undefined, activeCurriculum);
       logger.info('session', 'mastery.diagnostic.submitted', {
         attemptId: next.attemptId,
         optionId,
@@ -166,7 +191,7 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
       const requestedSession = requestExplanation(session, {
         ...(selectedHypothesisId ? { selectedHypothesisId } : {}),
         ...(confusionText.trim() ? { confusionText: confusionText.trim() } : {})
-      });
+      }, undefined, activeCurriculum);
       setSession(requestedSession);
       const generated = await generateExplanatoryWorld(requestedSession.explanationContext!);
       const result = await replaceWorld(generated.document);
@@ -194,16 +219,53 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
   const runExperiment = () => {
     if (session.stage !== 'experiment-ready' || runtime.document.id !== session.experiment?.worldDocumentId) return;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (sampleIntervalRef.current !== null) window.clearInterval(sampleIntervalRef.current);
 
     runtime.resetVisualizationHistory();
     const initialPositions = captureExperimentStart(runtime);
+    telemetryHistoryRef.current = [];
+
+    const startTime = Date.now();
+    sampleIntervalRef.current = window.setInterval(() => {
+      const elapsed = (Date.now() - startTime) / 1000;
+      const entities: Record<string, [number, number, number]> = {};
+      const vels: Record<string, [number, number, number]> = {};
+      const obs: Record<string, number> = {};
+      Object.keys(runtime.document.entities).forEach(id => {
+        const p = runtime.physics?.getTransform(id)?.position;
+        if (p) entities[id] = [p[0], p[1], p[2]];
+        const v = runtime.physics?.getPhysicsState(id)?.linearVelocity;
+        if (v) vels[id] = [v[0], v[1], v[2]];
+      });
+      if (runtime.observables) {
+        runtime.observables.getAllStates().forEach((state) => {
+          if (typeof state.value === 'number') obs[state.id] = state.value;
+        });
+      }
+      telemetryHistoryRef.current.push({
+        timestampSeconds: elapsed,
+        entityPositions: entities,
+        entityVelocities: vels,
+        observableValues: obs
+      });
+    }, 50);
+
     runtime.start();
     useAppStore.getState().setIsPlaying(true);
     setSession(current => markExperimentRun(current));
 
     timerRef.current = window.setTimeout(() => {
+      if (sampleIntervalRef.current !== null) {
+        window.clearInterval(sampleIntervalRef.current);
+        sampleIntervalRef.current = null;
+      }
       try {
-        const evidence = captureExperimentEvidence(runtime, initialPositions);
+        const evidence = captureExperimentEvidence(
+          runtime,
+          initialPositions,
+          telemetryHistoryRef.current,
+          session.experiment
+        );
         setSession(current => current.stage === 'experiment-running'
           ? markExperimentObserved(current, evidence)
           : current);
@@ -223,8 +285,8 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     }, EXPERIMENT_SAMPLE_DELAY_MS);
   };
 
-  const applyExplorationFollowUp = async () => {
-    const learnerPrompt = followUpText.trim();
+  const applyExplorationFollowUp = async (explicitIntent?: ExperimentModificationIntent, resolvedOptionLabel?: string) => {
+    const learnerPrompt = (clarificationState?.prompt || followUpText).trim();
     if (!learnerPrompt || !session.explanationContext || !session.experiment || isApplyingFollowUp) return;
     if (!['experiment-ready', 'transfer'].includes(session.stage)) return;
 
@@ -232,76 +294,143 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     setGenerationError(null);
     setFollowUpStatus(null);
     try {
-      const followUpResult = await requestExplorationFollowUp(
+      if (explicitIntent) {
+        // Applying resolved intent after learner clarified
+        const activeContext = buildActiveExperimentContext(session.experiment, runtime.document);
+        const mod = await ExperimentModifier.apply(
+          explicitIntent,
+          session.explanationContext,
+          activeContext,
+          runtime,
+          async _prompt => {
+            const gen = await generateExplanatoryWorld({
+              ...session.explanationContext!,
+              learnerRequest: {
+                ...session.explanationContext!.learnerRequest,
+                confusionText: `${session.explanationContext!.learnerRequest.confusionText ?? ''}\nFollow-up: ${learnerPrompt}`.trim()
+              }
+            });
+            return {
+              success: true,
+              document: gen.document,
+              userFacingSummary: gen.responseText
+            };
+          }
+        );
+
+        if (mod.replacementDocument && mod.replacementExperiment) {
+          const result = await replaceWorld(mod.replacementDocument);
+          if (!result.success || !result.runtime) {
+            throw new Error(result.errors?.join(' · ') || 'Could not load new experiment world.');
+          }
+          onWorldReplace(result.runtime);
+        }
+
+        setSession(current => recordExplorationFollowUp(current, {
+          prompt: learnerPrompt,
+          outcome: mod.operation.includes('mutate') ? 'parameter-mutated' : mod.operation.includes('reposition') ? 'presentation-updated' : mod.operation.includes('amplify') ? 'contrast-amplified' : 'regenerated-world',
+          worldDocumentId: mod.replacementDocument?.id ?? runtime.document.id,
+          responseText: mod.responseText,
+          intent: explicitIntent,
+          provenance: {
+            learnerUtterance: learnerPrompt,
+            classifiedIntent: explicitIntent,
+            ...(clarificationState ? {
+              classification: {
+                confidence: clarificationState.classification.confidence,
+                reasoning: clarificationState.classification.reasoning,
+                provenance: clarificationState.classification.provenance
+              }
+            } : {}),
+            clarificationRequest: clarificationState?.clarification,
+            clarificationResolution: resolvedOptionLabel,
+            deterministicOperation: mod.operation,
+            affectedState: mod.affectedState,
+            resultingEvidenceSummary: mod.responseText
+          }
+        }, mod.replacementExperiment));
+
+        setFollowUpStatus(mod.responseText);
+        setClarificationState(null);
+        setFollowUpText('');
+        return;
+      }
+
+      // Fresh follow-up prompt
+      const structuredResult = await requestExplorationFollowUpStructured(
         session.explanationContext,
         session.experiment,
         runtime.document,
-        learnerPrompt
-      );
-      const { prompt } = followUpResult;
-      let { response } = followUpResult;
-
-      if (response.command) {
-        const preview = runtime.previewCommand(response.command);
-        if (!preview.valid) throw new Error(`That change conflicts with the current world: ${preview.conflicts.join(' · ')}`);
-        runtime.dispatchCommand(response.command);
-        setSession(current => recordExplorationFollowUp(current, {
-          prompt: learnerPrompt,
-          outcome: 'command',
-          commandType: response.command!.type,
-          responseText: response.text
-        }));
-        setFollowUpStatus(response.text && response.text.length <= 180
-          ? response.text
-          : 'The experiment was updated through a Worldmatica command.');
-      } else {
-        let generatedForFollowUp: Awaited<ReturnType<typeof generateExplanatoryWorld>> | undefined;
-        if (!response.newWorldDocument) {
-          const previousFollowUps = session.events.flatMap(item => (
-            item.type === 'mastery.exploration.followup.applied' ? [`Follow-up: ${item.data.prompt}`] : []
-          ));
-          const regeneratedContext = {
-            ...session.explanationContext,
+        runtime,
+        learnerPrompt,
+        async _prompt => {
+          const gen = await generateExplanatoryWorld({
+            ...session.explanationContext!,
             learnerRequest: {
-              ...session.explanationContext.learnerRequest,
-              confusionText: [
-                session.explanationContext.learnerRequest.confusionText,
-                ...previousFollowUps,
-                `Follow-up: ${learnerPrompt}`
-              ]
-                .filter(Boolean)
-                .join('\n')
+              ...session.explanationContext!.learnerRequest,
+              confusionText: `${session.explanationContext!.learnerRequest.confusionText ?? ''}\nFollow-up: ${learnerPrompt}`.trim()
             }
+          });
+          return {
+            success: true,
+            document: gen.document,
+            userFacingSummary: gen.responseText
           };
-          generatedForFollowUp = await generateExplanatoryWorld(regeneratedContext);
-          response = {
-            text: generatedForFollowUp.responseText,
-            newWorldDocument: generatedForFollowUp.document
-          };
+        }
+      );
+
+      if (structuredResult.classification.needsClarification) {
+        setClarificationState({
+          prompt: learnerPrompt,
+          clarification: structuredResult.classification.needsClarification,
+          classification: structuredResult.classification
+        });
+        setSession(current => recordClarificationRequested(
+          current,
+          learnerPrompt,
+          structuredResult.classification.needsClarification!,
+          undefined,
+          {
+            confidence: structuredResult.classification.confidence,
+            reasoning: structuredResult.classification.reasoning,
+            provenance: structuredResult.classification.provenance
+          }
+        ));
+        setFollowUpStatus(structuredResult.classification.needsClarification.question);
+        return;
+      }
+
+      const mod = structuredResult.modification;
+      if (mod) {
+        if (mod.replacementDocument && mod.replacementExperiment) {
+          const result = await replaceWorld(mod.replacementDocument);
+          if (!result.success || !result.runtime) {
+            throw new Error(result.errors?.join(' · ') || 'Could not load new experiment world.');
+          }
+          onWorldReplace(result.runtime);
         }
 
-        const regenerated = generatedForFollowUp ?? deriveExperimentAfterRegeneration(
-          session.explanationContext,
-          response.newWorldDocument!,
-          response,
-          prompt
-        );
-        const result = await replaceWorld(regenerated.document);
-        if (!result.success || !result.runtime) {
-          throw new Error(result.errors?.join(' · ') || 'The revised experiment could not be loaded. The current world is still intact.');
-        }
-        onWorldReplace(result.runtime);
-        if (session.stage === 'experiment-ready') {
-          result.runtime.stop();
-          useAppStore.getState().setIsPlaying(false);
-        }
         setSession(current => recordExplorationFollowUp(current, {
           prompt: learnerPrompt,
-          outcome: 'regenerated-world',
-          worldDocumentId: regenerated.document.id,
-          responseText: response.text
-        }, regenerated.experiment));
-        setFollowUpStatus(`The experiment was regenerated around “${learnerPrompt}”.`);
+          outcome: mod.operation.includes('mutate') ? 'parameter-mutated' : mod.operation.includes('reposition') ? 'presentation-updated' : mod.operation.includes('amplify') ? 'contrast-amplified' : 'regenerated-world',
+          worldDocumentId: mod.replacementDocument?.id ?? runtime.document.id,
+          responseText: mod.responseText,
+          intent: structuredResult.classification.intent,
+          provenance: {
+            learnerUtterance: learnerPrompt,
+            classifiedIntent: structuredResult.classification.intent,
+            classification: {
+              confidence: structuredResult.classification.confidence,
+              reasoning: structuredResult.classification.reasoning,
+              provenance: structuredResult.classification.provenance
+            },
+            deterministicOperation: mod.operation,
+            affectedState: mod.affectedState,
+            resultingEvidenceSummary: mod.responseText
+          }
+        }, mod.replacementExperiment));
+
+        setFollowUpStatus(mod.responseText);
       }
       setFollowUpText('');
     } catch (error) {
@@ -333,6 +462,7 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     setSelectedHypothesisId(undefined);
     setConfusionText('');
     setFollowUpText('');
+    setClarificationState(null);
     setSession(createMasterySession());
   };
 
@@ -342,12 +472,12 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
     <section className="mastery-followup" data-testid="mastery-followup">
       <div className="mastery-eyebrow"><MessageCircleQuestion size={13} /> Direct the experiment</div>
       <h4>What do you want to try next?</h4>
-      <p>Ask for a new condition, comparison, explanation, or stronger visual contrast.</p>
+      <p>Ask for a parameter change, presentation layout, stronger visual contrast, or a new explanatory inquiry.</p>
       <form onSubmit={event => { event.preventDefault(); void applyExplorationFollowUp(); }}>
         <textarea
           value={followUpText}
           onChange={event => setFollowUpText(event.target.value)}
-          placeholder="For example: What if gravity were stronger?"
+          placeholder="For example: What if gravity were stronger? or Can you compare them side by side?"
           maxLength={1000}
           rows={2}
           aria-label="Experiment follow-up question or change"
@@ -362,6 +492,27 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
           <Send size={13} /> {isApplyingFollowUp ? 'Updating experiment…' : 'Apply through Worldmatica'}
         </button>
       </form>
+      {clarificationState && (
+        <div className="mastery-clarification" data-testid="mastery-clarification">
+          <div className="mastery-clarification__header">
+            <HelpCircle size={14} /> Clarification needed
+          </div>
+          <p className="mastery-clarification__question">{clarificationState.clarification.question}</p>
+          <div className="mastery-clarification__options">
+            {clarificationState.clarification.options.map(option => (
+              <button
+                key={option.id}
+                type="button"
+                className="mastery-clarification__btn"
+                onClick={() => void applyExplorationFollowUp(option.intent, option.label)}
+                data-testid={`clarification-opt-${option.id}`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {followUpStatus && <p className="mastery-followup__status" role="status">{followUpStatus}</p>}
       {generationError && <p className="mastery-error" role="alert">{generationError}</p>}
     </section>
@@ -394,7 +545,36 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
 
       <div className="mastery-body">
         {session.stage === 'diagnostic' && (
-          <QuestionCard eyebrow="Make a prediction" question={diagnosticQuestion} onAnswer={answerDiagnostic} allowUncertain />
+          <>
+            <div className="mastery-topic-selector" style={{ marginBottom: '1rem' }}>
+              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted, #94a3b8)', marginBottom: '4px' }}>
+                SELECT GRE TOPIC
+              </label>
+              <select
+                value={activeCurriculum.id}
+                onChange={e => {
+                  const item = CurriculumRegistry.getById(e.target.value);
+                  if (item) setSession(createMasterySession(item));
+                }}
+                style={{
+                  width: '100%',
+                  padding: '6px 8px',
+                  background: 'var(--surface-subtle, #1e293b)',
+                  color: 'var(--text-main, #f8fafc)',
+                  border: '1px solid var(--border-subtle, #334155)',
+                  borderRadius: '6px',
+                  fontSize: '0.85rem',
+                  cursor: 'pointer'
+                }}
+                data-testid="mastery-topic-select"
+              >
+                {ALL_CURRICULUM_FIXTURES.map(fixture => (
+                  <option key={fixture.id} value={fixture.id}>{fixture.title}</option>
+                ))}
+              </select>
+            </div>
+            <QuestionCard eyebrow="Make a prediction" question={activeDiagnosticQuestion} onAnswer={answerDiagnostic} allowUncertain />
+          </>
         )}
 
         {session.stage === 'diagnosed' && session.diagnosis && (
@@ -406,13 +586,13 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
             <p>{session.diagnosis.explanation}</p>
             <div className="mastery-objective">
               <span>Learning objective</span>
-              {diagnosticQuestion.objective}
+              {activeDiagnosticQuestion.objective}
             </div>
             <fieldset className="mastery-confusion-picker">
               <legend>What might be tripping you up?</legend>
               <p>Select a possibility if one feels close. This guides the experiment; it does not lock you into a diagnosis.</p>
               <div>
-                {misconceptionHypotheses.map(hypothesis => (
+                {activeMisconceptions.map(hypothesis => (
                   <button
                     key={hypothesis.id}
                     type="button"
@@ -524,7 +704,7 @@ export function MasteryLoop({ runtime, onWorldReplace }: MasteryLoopProps) {
               <span>Controlled mastery check</span>
               Your experiment can keep changing. This independent question stays fixed so the comparison remains meaningful.
             </div>
-            <QuestionCard eyebrow="Transfer — new situation" question={transferQuestion} onAnswer={answerTransfer} />
+            <QuestionCard eyebrow="Transfer — new situation" question={activeTransferQuestion} onAnswer={answerTransfer} />
           </>
         )}
 

@@ -426,6 +426,56 @@
   text-transform: uppercase;
 }
 
+.mastery-clarification {
+  margin-top: 10px;
+  padding: 10px;
+  background: rgba(120, 53, 15, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+}
+
+.mastery-clarification__header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.mastery-clarification__question {
+  margin: 5px 0 8px !important;
+  color: #fef3c7 !important;
+  font-size: 10px !important;
+  line-height: 1.4 !important;
+}
+
+.mastery-clarification__options {
+  display: grid;
+  gap: 6px;
+}
+
+.mastery-clarification__btn {
+  padding: 7px 10px;
+  color: #f8fafc;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 600;
+  text-align: left;
+  transition: all 120ms ease;
+}
+
+.mastery-clarification__btn:hover {
+  background: rgba(217, 119, 6, 0.25);
+  border-color: #f59e0b;
+  color: #fff;
+}
+
 @media (max-width: 800px) {
   .mastery-loop.panel { right: 88px; top: 68px; width: min(360px, calc(100vw - 108px)); max-height: calc(100vh - 190px); }
   .mastery-header h2 { font-size: 14px; }

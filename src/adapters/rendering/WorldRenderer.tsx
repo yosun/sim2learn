@@ -142,14 +142,28 @@ function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
       return;
     }
 
+    // Check for presentation layout offsets (preserves invariant physics state)
+    const presentationOffsets = (runtime.document.metadata?.presentationLayout as any)?.offsets?.[entity.id] as [number, number, number] | undefined;
+    const offX = presentationOffsets?.[0] ?? 0;
+    const offY = presentationOffsets?.[1] ?? 0;
+    const offZ = presentationOffsets?.[2] ?? 0;
+
     // We pull the transform from physics directly for synchronized state
     const transform = runtime.physics?.getTransform(entity.id);
     if (transform) {
-      meshGroupRef.current.position.set(transform.position[0], transform.position[1], transform.position[2]);
+      meshGroupRef.current.position.set(
+        transform.position[0] + offX,
+        transform.position[1] + offY,
+        transform.position[2] + offZ
+      );
       meshGroupRef.current.quaternion.set(transform.rotation[0], transform.rotation[1], transform.rotation[2], transform.rotation[3]);
     } else if (entity.transform?.position) {
       // Fallback to authored transform if no physics (e.g. for purely visual/static objects not in physics adapter)
-      meshGroupRef.current.position.set(entity.transform.position[0], entity.transform.position[1], entity.transform.position[2]);
+      meshGroupRef.current.position.set(
+        entity.transform.position[0] + offX,
+        entity.transform.position[1] + offY,
+        entity.transform.position[2] + offZ
+      );
       if (entity.transform.rotation && entity.transform.rotation.type === "quaternion") {
         const q = entity.transform.rotation.value;
         meshGroupRef.current.quaternion.set(q[0], q[1], q[2], q[3]);
@@ -661,7 +675,6 @@ function TrajectoryTrailView({
   runtime: WorldRuntime;
 }) {
   const meshRef = useRef<THREE.Mesh>(null);
-  const lastPointCount = useRef(0);
   const updateCounter = useRef(0);
 
   useEffect(() => () => {
@@ -680,10 +693,14 @@ function TrajectoryTrailView({
     }
     mesh.visible = true;
 
-    if (history.length === lastPointCount.current || updateCounter.current % 4 !== 0) return;
-    lastPointCount.current = history.length;
+    const presentationOffsets = (runtime.document.metadata?.presentationLayout as any)?.offsets?.[entityId] as [number, number, number] | undefined;
+    const offX = presentationOffsets?.[0] ?? 0;
+    const offY = presentationOffsets?.[1] ?? 0;
+    const offZ = presentationOffsets?.[2] ?? 0;
 
-    const curve = new THREE.CatmullRomCurve3(history.map(point => new THREE.Vector3(...point)));
+    const curve = new THREE.CatmullRomCurve3(
+      history.map(point => new THREE.Vector3(point[0] + offX, point[1] + offY, point[2] + offZ))
+    );
     const geometry = new THREE.TubeGeometry(curve, Math.min(280, Math.max(24, history.length * 2)), 0.035, 6, false);
     mesh.geometry.dispose();
     mesh.geometry = geometry;

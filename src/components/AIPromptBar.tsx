@@ -87,7 +87,7 @@ const DEFAULT_EXAMPLE_PROMPTS: QuickPromptOption[] = [
 export const AIPromptBar: React.FC<AIPromptBarProps> = ({ 
   runtime, 
   onWorldReplace, 
-  selectedModel = "gemini-3.6-flash",
+  selectedModel = "gemini-3.7-flash",
   className = '' 
 }) => {
   const { activePanel, setActivePanel, addChatMessage, chatMessages, isAiGenerating, setAiGenerating } = useAppStore();

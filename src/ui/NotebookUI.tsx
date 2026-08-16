@@ -243,7 +243,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
   const [history, setHistory] = useState<CommittedTransaction[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.6-flash');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.7-flash');
   const [userApiKey, setUserApiKey] = useState<string>(() => {
     try {
       if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
@@ -1282,7 +1282,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
                   cursor: 'pointer'
                 }}
               >
-                <option value="gemini-3.6-flash">gemini-3.6-flash (SOTA)</option>
+                <option value="gemini-3.7-flash">gemini-3.7-flash (SOTA)</option>
                 <option value="gemini-2.5-flash">gemini-2.5-flash</option>
                 <option value="gemini-3.1-pro">gemini-3.1-pro</option>
               </select>

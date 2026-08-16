@@ -90,6 +90,10 @@ export class ObservableGraph implements ObservableContext {
     this.notifyGlobalSubscribers();
   }
 
+  public has(id: string): boolean {
+    return this.observables.has(id);
+  }
+
   public set(id: string, value: unknown, source: string): void {
     const def = this.observables.get(id);
     if (!def) {

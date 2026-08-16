@@ -18,7 +18,7 @@ export class GenerativePipeline {
   public static async generateWorld(
     prompt: string,
     apiKey?: string,
-    modelName: string = 'gemini-3.6-flash'
+    modelName: string = 'gemini-3.7-flash'
   ): Promise<GenerativeWorldResult> {
     logger.info('ai', 'pipeline.start', { prompt });
 

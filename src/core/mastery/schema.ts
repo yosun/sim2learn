@@ -147,10 +147,26 @@ export const ExperimentComparisonSchema = z.object({
   horizontalSeparationMeters: z.number().nonnegative()
 });
 
+export const WindowedMeasurementSchema = z.object({
+  observableId: z.string().min(1),
+  name: z.string().optional(),
+  unit: z.string().optional(),
+  initialValue: z.number().finite().optional(),
+  currentValue: z.number().finite().optional(),
+  minValue: z.number().finite().optional(),
+  maxValue: z.number().finite().optional(),
+  meanValue: z.number().finite().optional(),
+  periodEstimate: z.number().nonnegative().optional(),
+  isConserved: z.boolean().optional(),
+  isBound: z.boolean().optional(),
+  samplesCount: z.number().int().nonnegative().optional()
+});
+
 export const DynamicExperimentEvidenceSchema = z.object({
   summary: z.string().min(1),
   observations: z.array(ExperimentObservationSchema).min(1),
-  comparisons: z.array(ExperimentComparisonSchema)
+  comparisons: z.array(ExperimentComparisonSchema),
+  measurements: z.array(WindowedMeasurementSchema).optional()
 });
 
 export const ExperimentEvidenceSchema = z.union([
@@ -158,12 +174,22 @@ export const ExperimentEvidenceSchema = z.union([
   LegacyProjectileEvidenceSchema
 ]);
 
+export * from './modificationSchema';
+import {
+  ClarificationNeededSchema,
+  ExperimentModificationIntentSchema,
+  FollowUpClassificationTraceSchema,
+  FollowUpProvenanceSchema
+} from './modificationSchema';
+
 export const ExplorationFollowUpSchema = z.object({
   prompt: z.string().trim().min(1).max(1000),
-  outcome: z.enum(['command', 'regenerated-world']),
+  outcome: z.enum(['command', 'regenerated-world', 'parameter-mutated', 'presentation-updated', 'contrast-amplified']),
   commandType: z.string().min(1).optional(),
   worldDocumentId: z.string().min(1).optional(),
-  responseText: z.string().optional()
+  responseText: z.string().optional(),
+  intent: ExperimentModificationIntentSchema.optional(),
+  provenance: FollowUpProvenanceSchema.optional()
 });
 
 export const MasteryAssessmentSchema = z.object({
@@ -208,6 +234,14 @@ export const MasteryEventSchema = z.discriminatedUnion('type', [
   EventEnvelopeSchema.extend({
     type: z.literal('mastery.experiment.observed'),
     data: z.object({ experimentId: z.string().min(1), evidence: ExperimentEvidenceSchema })
+  }),
+  EventEnvelopeSchema.extend({
+    type: z.literal('mastery.exploration.clarification.requested'),
+    data: z.object({
+      prompt: z.string().min(1),
+      clarification: ClarificationNeededSchema,
+      classification: FollowUpClassificationTraceSchema.optional()
+    })
   }),
   EventEnvelopeSchema.extend({
     type: z.literal('mastery.exploration.followup.applied'),

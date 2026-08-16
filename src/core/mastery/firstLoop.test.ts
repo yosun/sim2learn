@@ -10,6 +10,7 @@ import {
   submitDiagnosticAnswer,
   submitTransferAnswer
 } from './firstLoop';
+import { ALL_CURRICULUM_FIXTURES } from './curriculum';
 import { loadMasterySessions, persistMasterySession } from './persistence';
 import { ExplanatoryExperimentSchema, MasterySessionSchema } from './schema';
 
@@ -169,4 +170,43 @@ describe('first native mastery loop', () => {
     expect(restored[0]).toEqual(completed);
     expect(restored[0].events).toHaveLength(9);
   });
+
+  it('runs all 5 GRE Physics curriculum items through the generic mastery loop without concept-specific branching', () => {
+    expect(ALL_CURRICULUM_FIXTURES).toHaveLength(6);
+
+    for (const curriculum of ALL_CURRICULUM_FIXTURES) {
+      // 1. Session start with curriculum
+      let session = createMasterySession(curriculum, `attempt-${curriculum.id}`, t0);
+      expect(session.entryQuestionId).toBe(curriculum.diagnosticQuestion.id);
+      expect(session.transferQuestionId).toBe(curriculum.transferQuestion.id);
+
+      // 2. Submit wrong answer / misconception
+      const wrongOption = curriculum.diagnosticQuestion.options.find(
+        (opt: any) => opt.id !== curriculum.diagnosticQuestion.correctOptionId
+      )!;
+      session = submitDiagnosticAnswer(session, wrongOption.id, t1, curriculum);
+      expect(session.stage).toBe('diagnosed');
+      expect(session.diagnosis).toEqual(wrongOption.interpretation);
+
+      // 3. Request explanation
+      const req = {
+        selectedHypothesisId: curriculum.misconceptionHypotheses[0]?.id,
+        confusionText: 'Testing generic explanation generation'
+      };
+      session = requestExplanation(session, req, t2, curriculum);
+      expect(session.explanationContext?.learningObjective).toBe(curriculum.diagnosticQuestion.objective);
+
+      // 4. Generate & Run experiment
+      session = markExperimentGenerated(session, generatedExperiment, t2);
+      session = markExperimentRun(session, t3);
+      session = markExperimentObserved(session, dynamicEvidence, t4);
+      expect(session.stage).toBe('transfer');
+
+      // 5. Submit correct transfer answer
+      session = submitTransferAnswer(session, curriculum.transferQuestion.correctOptionId, '2026-08-12T10:00:05.000Z', curriculum);
+      expect(session.stage).toBe('complete');
+      expect(session.assessment?.status).toBe('improved');
+    }
+  });
 });
+

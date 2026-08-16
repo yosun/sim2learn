@@ -184,6 +184,51 @@ Current entities: ${entities}
 Prefer an executable incremental command when the existing semantic world can express the change. Return a replacement world document when the requested comparison or explanation needs a structural redesign. Keep the experiment manipulable and do not reveal the controlled transfer question.`;
 }
 
+import {
+  ActiveExperimentContext,
+  ExperimentIntentClassifier,
+  ExperimentModifier,
+  IntentClassificationResult
+} from './ExperimentModification';
+import { WorldRuntime } from '../runtime/WorldRuntime';
+
+export function buildActiveExperimentContext(
+  experiment: ExplanatoryExperiment,
+  document: CanonicalWorldDocument,
+  recentLearnerActions: string[] = []
+): ActiveExperimentContext {
+  const dynamicEntities = Object.values(document.entities).filter(
+    e => e.capabilities.some(c => c.type === 'physics.rigidBody' && !(c as any).isStatic)
+  );
+
+  const variants = experiment.variants?.map(v => ({
+    id: v.id,
+    name: v.name,
+    color: v.color,
+    entityId: dynamicEntities.find(e => e.name.toLowerCase().includes(v.name.toLowerCase()) || e.id.includes(v.id))?.id
+  })) ?? dynamicEntities.map((e, index) => ({
+    id: `variant-${index + 1}`,
+    name: e.name,
+    entityId: e.id,
+    color: (e.capabilities.find(c => c.type === 'visual.mesh') as any)?.color
+  }));
+
+  const presentationLayout = (document.metadata?.presentationLayout as any) ?? { layout: 'default' };
+
+  return {
+    variants,
+    activeIndependentVariable: experiment.independentVariable,
+    controlledVariables: experiment.controlledVariables,
+    presentationState: {
+      layout: presentationLayout.layout || 'default',
+      visualOffsets: presentationLayout.offsets
+    },
+    recentLearnerActions,
+    explanatoryGoal: experiment.explanatoryGoal,
+    strategy: experiment.strategy
+  };
+}
+
 export async function requestExplorationFollowUp(
   context: ExplanatoryGenerationContext,
   experiment: ExplanatoryExperiment,
@@ -194,6 +239,45 @@ export async function requestExplorationFollowUp(
   const prompt = buildExplorationFollowUpPrompt(context, experiment, currentDocument, learnerPrompt);
   const response = await processPrompt([{ role: 'user', content: prompt }], currentDocument);
   return { prompt, response };
+}
+
+export async function requestExplorationFollowUpStructured(
+  context: ExplanatoryGenerationContext,
+  experiment: ExplanatoryExperiment,
+  currentDocument: CanonicalWorldDocument,
+  runtime: WorldRuntime,
+  learnerPrompt: string,
+  generateWorld: WorldGenerator = prompt => GenerativePipeline.generateWorld(prompt, GeminiService.getConfiguredApiKey())
+): Promise<{
+  prompt: string;
+  classification: IntentClassificationResult;
+  modification?: Awaited<ReturnType<typeof ExperimentModifier.apply>>;
+}> {
+  const activeContext = buildActiveExperimentContext(experiment, currentDocument);
+  const classification = await ExperimentIntentClassifier.classify(
+    learnerPrompt,
+    context,
+    activeContext,
+    GeminiService.getConfiguredApiKey()
+  );
+
+  if (classification.needsClarification || !classification.intent) {
+    return { prompt: learnerPrompt, classification };
+  }
+
+  const modification = await ExperimentModifier.apply(
+    classification.intent,
+    context,
+    activeContext,
+    runtime,
+    generateWorld
+  );
+
+  return {
+    prompt: learnerPrompt,
+    classification,
+    modification
+  };
 }
 
 export function deriveExperimentAfterRegeneration(

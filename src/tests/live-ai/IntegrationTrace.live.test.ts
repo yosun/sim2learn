@@ -21,7 +21,7 @@ describe('Live Gemini integration trace', () => {
     const response = await GeminiService.processUserPrompt(
       [{ role: 'user', content: 'Why can I jump higher on a tiny planet?' }],
       initialRuntime.document,
-      'gemini-3.6-flash'
+      'gemini-3.7-flash'
     );
     assertLiveModelWasUsed(response);
 
