@@ -1,0 +1,22 @@
+export const CAPABILITY_MANIFEST = [
+  ['visual.mesh', '3D box, sphere, or cylinder with explicit metre dimensions'],
+  ['physics.rigidBody', 'static or dynamic Rapier body; dynamic bodies require explicit positive massKg'],
+  ['physics.collider', 'box, sphere, or cylinder collision geometry with explicit dimensions'],
+  ['physics.spring', 'Hooke/damping connection with explicit SI parameters and target'],
+  ['physics.joint', 'fixed, revolute, spherical, or prismatic constraint'],
+  ['physics.thruster', 'explicit force magnitude and direction'],
+  ['physics.forceField', 'validated physics-expression force adapter; use only for physical fields'],
+  ['electromagnetism.charge', 'charge in Coulombs'],
+  ['chemistry.molecularBond', 'typed molecular bond projection'],
+  ['chemistry.ljParticle', 'typed Lennard-Jones particle projection'],
+  ['quantum.wavePacket', 'wave-packet semantic data; combine with a faithful visual encoding'],
+  ['relativity.frame', 'typed relativistic reference-frame data'],
+  ['simulation.causalModel', 'deterministic non-spatial model using linear, inverse-square, first-order-response, logistic-growth, selection, or harmonic-sum relationships'],
+  ['visual.graph', 'time-series graph of causal-model states'],
+  ['audio.oscillatorBank', 'interactive harmonic oscillator bank driven by a causal-model frequency parameter'],
+  ['visual.trajectoryTrail', 'history trail for a physical entity'],
+  ['visual.measurementLabel', 'label bound to an observable'],
+  ['visual.referenceLine', 'explicit spatial reference line'],
+  ['visual.divergenceIndicator', 'comparison indicator for two sources'],
+  ['logic.rules', 'typed input-to-physics actions']
+] as const;

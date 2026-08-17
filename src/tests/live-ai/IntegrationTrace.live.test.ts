@@ -1,64 +1,77 @@
 // @vitest-environment jsdom
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GeminiService } from '../../core/ai/GeminiService';
 import { replaceWorld } from '../../core/runtime/WorldRuntime';
 import skateboardWorld from '../../worlds/skateboard-incline/skateboard.world.json';
-import { assertLiveModelWasUsed, requireLiveAiApiKey, runLiveAiCheck } from './liveAiHarness';
+import { assertLiveModelWasUsed, runLiveAiCheck, startLiveAiBackend } from './liveAiHarness';
 
-const apiKey = requireLiveAiApiKey();
-(globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY = apiKey;
+let stopBackend: (() => Promise<void>) | undefined;
 
-afterAll(() => {
-  delete (globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY;
+beforeAll(async () => {
+  stopBackend = await startLiveAiBackend();
 });
 
-describe('Live Gemini integration trace', () => {
-  it('completes Prompt → World → Execute → Observe → Modify', () => runLiveAiCheck('tiny-planet integration trace', async () => {
+afterAll(async () => {
+  await stopBackend?.();
+});
+
+describe('Live Gemini semantic integration trace', () => {
+  it('completes Prompt → Intent → Compile → Execute → Observe → Modify → Undo → Redo', () => runLiveAiCheck('Fourier integration trace', async () => {
     const initialLoad = await replaceWorld(skateboardWorld);
     expect(initialLoad.success).toBe(true);
-    const initialRuntime = initialLoad.runtime!;
 
     const response = await GeminiService.processUserPrompt(
-      [{ role: 'user', content: 'Why can I jump higher on a tiny planet?' }],
-      initialRuntime.document,
-      'gemini-3.7-flash'
+      [{ role: 'user', content: 'Make Fourier transforms intuitive using sound.' }],
+      initialLoad.runtime!.document,
+      'gemini-3.6-flash'
     );
     assertLiveModelWasUsed(response);
+    expect([
+      response.worldIntent?.representation.primaryMode,
+      ...(response.worldIntent?.representation.supportingModes ?? [])
+    ]).toContain('sound');
+    expect(response.intelligenceTrace?.stages.map(stage => stage.operation)).toEqual(
+      expect.arrayContaining(['designLearningWorld', 'compileLearningWorld'])
+    );
 
-    expect(response.newWorldDocument).toBeDefined();
-    expect(response.plan).toBeDefined();
-    const newDocument = response.newWorldDocument!;
-    expect(newDocument.schemaVersion).toBe('0.2.0');
-
-    const variables = newDocument.metadata?.manipulableVariables as Array<{
-      id: string;
-      name: string;
-      property: string;
-      initialValue: number;
-    }>;
-    const gravityVariable = variables.find(variable => variable.property === 'gravityScale' || variable.id.includes('gravity'));
-    expect(gravityVariable?.name).toBe('Surface Gravity');
-
-    const loadResult = await replaceWorld(newDocument);
-    expect(loadResult.success).toBe(true);
+    const loadResult = await replaceWorld(response.newWorldDocument!);
+    expect(loadResult.success, loadResult.errors?.join(' · ')).toBe(true);
     const runtime = loadResult.runtime!;
     expect(runtime.validateProjectionParity().valid).toBe(true);
 
-    runtime.start();
-    for (let tick = 0; tick < 60; tick++) runtime.physics?.step(1 / 60);
-    const lowGravityHeight = runtime.physics?.getPhysicsState('jumper-1')?.position[1] ?? 0;
-    expect(lowGravityHeight).toBeGreaterThan(0.5);
+    const entity = Object.values(runtime.document.entities).find(candidate =>
+      candidate.capabilities.some(capability => capability.type === 'simulation.causalModel' && capability.parameters.length > 0)
+    );
+    expect(entity, 'Fourier world must expose a typed causal parameter').toBeDefined();
+    const model = entity!.capabilities.find(capability => capability.type === 'simulation.causalModel');
+    if (model?.type !== 'simulation.causalModel') throw new Error('Causal model missing');
+    const parameter = model.parameters[0];
+    const priorValue = parameter.value;
+    const changedValue = Math.min(parameter.maximum, Math.max(parameter.minimum, priorValue + parameter.step));
+    expect(changedValue).not.toBe(priorValue);
 
-    gravityVariable!.initialValue = 20;
-    if (runtime.document.regimeConfig) runtime.document.regimeConfig.gravity = [0, -20, 0];
-    const physicsWorld = runtime.physics?.world;
-    if (physicsWorld) physicsWorld.gravity = { x: 0, y: -20, z: 0 };
+    for (let tick = 0; tick < 60; tick++) runtime.step(1 / 60);
+    expect(runtime.causalModels.getHistory(entity!.id, model.id).length).toBeGreaterThan(2);
 
-    runtime.physics?.reset();
-    runtime.physics?.reconcile(runtime.document);
-    for (let tick = 0; tick < 60; tick++) runtime.physics?.step(1 / 60);
-    const highGravityHeight = runtime.physics?.getPhysicsState('jumper-1')?.position[1] ?? 0;
-    expect(highGravityHeight).toBeLessThan(lowGravityHeight);
-    runtime.stop();
-  }));
+    const capabilities = structuredClone(entity!.capabilities);
+    const changedModel = capabilities.find(capability => capability.type === 'simulation.causalModel');
+    if (changedModel?.type !== 'simulation.causalModel') throw new Error('Causal model missing');
+    changedModel.parameters[0].value = changedValue;
+    runtime.dispatchCommand({
+      type: 'entity.update',
+      entityId: entity!.id,
+      patch: { capabilities }
+    });
+    expect(runtime.causalModels.getValues(entity!.id, model.id)[parameter.id]).toBe(changedValue);
+
+    runtime.commands.undo();
+    expect(runtime.causalModels.getValues(entity!.id, model.id)[parameter.id]).toBe(priorValue);
+    runtime.commands.redo();
+    expect(runtime.causalModels.getValues(entity!.id, model.id)[parameter.id]).toBe(changedValue);
+
+    runtime.resetVisualizationHistory();
+    expect(runtime.causalModels.getHistory(entity!.id, model.id)).toHaveLength(1);
+    runtime.physics?.dispose();
+    initialLoad.runtime?.physics?.dispose();
+  }, 120_000));
 });

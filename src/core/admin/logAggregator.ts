@@ -64,7 +64,7 @@ export function aggregateChatInteractions(events: BaseLogEvent[]): {
         promptLength: typeof data.promptLength === 'number' ? data.promptLength : promptText.length,
         isQuickPrompt: Boolean(data.isQuickPrompt),
         quickPromptLabel: data.quickPromptLabel as string | undefined,
-        model: (data.model as string) || 'gemini-3.7-flash',
+        model: (data.model as string) || 'gemini-3.6-flash',
         status: 'pending',
         usedFallback: false,
         rawEvents: [ev],

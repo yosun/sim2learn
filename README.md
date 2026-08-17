@@ -53,6 +53,21 @@ Run tests with:
 npm run test
 ```
 
+## Production deployment
+
+Worldmatica deploys through Firebase Hosting at `https://learnmagical-app.web.app`, with same-origin `/api/**` requests rewritten to its Cloud Run Gemini backend. Production Gemini access uses the attached Cloud Run service account (ADC), never a browser or deployment API key.
+
+Use the config-driven release commands rather than ad hoc `gcloud` or Firebase commands:
+
+```bash
+npm run release:preflight
+npm run release:check
+npm run release:candidate
+npm run deploy
+```
+
+The final command stages and validates a zero-traffic Cloud Run candidate, promotes it, deploys Hosting, and performs non-billable public smoke checks. Add `--live-model` only when you explicitly approve one billable Gemini smoke request. See the full [deployment runbook](docs/deployment.md) for setup, promotion, verification, and rollback.
+
 ## Remaining Limitations & Next Architectural Risks
 
 1. **Complex Interaction Resolution:** When a user drags a ramp angle, translating a purely visual screen-space interaction into a declarative `interaction.commit` command that modifies the Authored State, and then efficiently reconciling that change in the Rapier physics adapter, is complex and currently simplified.

@@ -4,7 +4,7 @@ import { useAppStore } from './store';
 import { WorldRuntime, ModuleRegistry } from '../core/runtime/WorldRuntime';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { AdminPanel } from './AdminPanel';
-import { Play, Pause, RotateCcw, BarChart2, Bot, History, Undo, Redo, Sparkles, Move, RotateCw, Maximize2, Magnet, X, Download, Upload, Key, Code, GitBranch, MousePointer2, Camera, Wrench, Crosshair, ListTree, Focus, GraduationCap } from 'lucide-react';
+import { Play, Pause, RotateCcw, BarChart2, Bot, History, Undo, Redo, Sparkles, Move, RotateCw, Maximize2, Magnet, X, Download, Upload, Code, GitBranch, MousePointer2, Camera, Wrench, Crosshair, ListTree, Focus, GraduationCap } from 'lucide-react';
 import { CommittedTransaction } from '../core/commands/schema';
 import { ArticulatedAssemblyMetadata, CanonicalWorldDocument, EntityDefinition, readArticulatedAssemblyMetadata } from '../core/document/schema';
 import { logger } from '../core/logging/Logger';
@@ -14,6 +14,10 @@ import { loadSnapshotFromFirestore } from '../core/firebase/cloudPersistence';
 import { GitHubSyncPanel } from '../components/GitHubSyncPanel';
 import { SceneGraphPanel } from '../components/SceneGraphPanel';
 import { isDirectPhysicsDraggable } from '../adapters/input/EntityInteractionPolicy';
+import { ExperimentClosureSchema, LearningWorldIntentSchema } from '../core/ai/intelligenceSchemas';
+import { WorldIntelligence } from '../core/ai/WorldIntelligence';
+import { GenerativePipeline } from '../core/ai/GenerativePipeline';
+import { GeminiService } from '../core/ai/GeminiService';
 import './NotebookUI.css';
 
 const showToast = (type: string, title: string, message: string) => {
@@ -22,6 +26,7 @@ const showToast = (type: string, title: string, message: string) => {
 
 import { AIPromptBar } from '../components/AIPromptBar';
 import { MathText } from '../components/MathText';
+import { LearnerExperience } from './LearnerExperience';
 
 interface NotebookUIProps {
   runtime: WorldRuntime;
@@ -201,7 +206,51 @@ function FormattedMessageContent({ content, isCreatorMode }: { content: string; 
   );
 }
 
-export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: NotebookUIProps) {
+export function NotebookUI(props: NotebookUIProps) {
+  const experienceMode = useAppStore(state => state.experienceMode);
+  const setExperienceMode = useAppStore(state => state.setExperienceMode);
+  const setIsPlaying = useAppStore(state => state.setIsPlaying);
+  const setInteractionMode = useAppStore(state => state.setInteractionMode);
+
+  const changeExperienceMode = (mode: 'learn' | 'studio') => {
+    if (mode === 'learn') {
+      props.runtime.start();
+      setIsPlaying(true);
+      setInteractionMode('interact');
+    }
+    setExperienceMode(mode);
+  };
+
+  return (
+    <>
+      {experienceMode === 'learn'
+        ? <LearnerExperience runtime={props.runtime} onWorldReplace={props.onWorldReplace} />
+        : <StudioNotebookUI {...props} />}
+      <div className="experience-mode-switch" aria-label="Worldmatica mode">
+        <button
+          type="button"
+          className={experienceMode === 'learn' ? 'active' : ''}
+          onClick={() => changeExperienceMode('learn')}
+          aria-pressed={experienceMode === 'learn'}
+          title="Enter the learner experience"
+        >
+          <GraduationCap size={14} /> Learn
+        </button>
+        <button
+          type="button"
+          className={experienceMode === 'studio' ? 'active' : ''}
+          onClick={() => changeExperienceMode('studio')}
+          aria-pressed={experienceMode === 'studio'}
+          title="Open authoring and diagnostics"
+        >
+          <Wrench size={13} /> Studio
+        </button>
+      </div>
+    </>
+  );
+}
+
+function StudioNotebookUI({ runtime, onWorldReplace, onViewShowcase }: NotebookUIProps) {
   const {
     isPlaying,
     setIsPlaying,
@@ -243,16 +292,8 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
   const [history, setHistory] = useState<CommittedTransaction[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
   
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.7-flash');
-  const [userApiKey, setUserApiKey] = useState<string>(() => {
-    try {
-      if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
-        return localStorage.getItem('GEMINI_API_KEY') || '';
-      }
-    } catch {}
-    return '';
-  });
-  const [showKeyInput, setShowKeyInput] = useState<boolean>(false);
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.6-flash');
+  const [geminiBackendConfigured, setGeminiBackendConfigured] = useState<boolean | null>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -261,21 +302,13 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
     }
   }, [chatMessages, isAiGenerating, activePanel]);
 
-  const handleApiKeySave = (key: string) => {
-    setUserApiKey(key);
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const trimmed = key.trim();
-        if (trimmed) {
-          localStorage.setItem('GEMINI_API_KEY', trimmed);
-        } else {
-          localStorage.removeItem('GEMINI_API_KEY');
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to save API key to local storage', e);
-    }
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void GeminiService.isBackendConfigured(controller.signal)
+      .then(setGeminiBackendConfigured)
+      .catch(() => setGeminiBackendConfigured(false));
+    return () => controller.abort();
+  }, []);
 
   const commitAiCommand = (command: any) => {
     try {
@@ -473,9 +506,13 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
       if (interactionMode === 'edit') setInteractionMode('interact');
     }
     setIsPlaying(!isPlaying);
+    if (!isPlaying) {
+      useAppStore.getState().recordLearnerAction({ type: 'play', timestampMs: Date.now() });
+    }
   };
 
   const handleReset = async () => {
+    useAppStore.getState().recordLearnerAction({ type: 'reset', timestampMs: Date.now() });
     logger.info('world', 'world.reset', {
       entityCount: Object.keys(runtime.document.entities || {}).length,
     });
@@ -725,7 +762,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
             onClick={() => {
               if (window.confirm("Publish this world to the community showcase?")) {
                 import('../core/db/WorldRepository').then(({ WorldRepository }) => {
-                  const author = userApiKey ? "Authenticated User" : "Anonymous Explorer";
+                  const author = geminiBackendConfigured ? "Worldmatica Intelligence" : "Anonymous Explorer";
                   WorldRepository.publishWorld(runtime.document, author)
                     .then(() => showToast('info', 'World Published!', 'Your world is now in the Showcase.'))
                     .catch(() => showToast('warning', 'Publish Failed', 'Failed to publish to Showcase.'));
@@ -784,6 +821,7 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
 
       {/* Floating Concept Parameters Panel */}
       <ConceptParametersPanel runtime={runtime} onWorldReplace={onWorldReplace} />
+      <DiscoveryPromptPanel runtime={runtime} onWorldReplace={onWorldReplace} />
 
       {/* Lightweight learner modes: direct gestures, 3D navigation, or authored transforms. */}
       <div className={`interaction-mode-switcher interaction-mode-switcher--${interactionMode}`} aria-label="Simulation interaction mode">
@@ -1248,26 +1286,25 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
                   Clear
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setShowKeyInput(!showKeyInput)}
-                title="Configure Gemini API Key"
+              <div
+                title="Gemini credentials are managed only by the Worldmatica backend"
                 style={{
-                  background: userApiKey ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
-                  border: userApiKey ? '1px solid #10b981' : '1px solid #ef4444',
-                  color: userApiKey ? '#10b981' : '#f87171',
+                  background: geminiBackendConfigured ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.18)',
+                  border: geminiBackendConfigured ? '1px solid #10b981' : '1px solid #f59e0b',
+                  color: geminiBackendConfigured ? '#10b981' : '#fbbf24',
                   borderRadius: '6px',
                   padding: '3px 6px',
-                  cursor: 'pointer',
                   fontSize: '11px',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px'
                 }}
               >
-                <Key size={12} />
-                {userApiKey ? 'API Key Set' : 'Set API Key'}
-              </button>
+                <Bot size={12} />
+                {geminiBackendConfigured === null
+                  ? 'Checking backend…'
+                  : geminiBackendConfigured ? 'Backend AI ready' : 'Backend AI unavailable'}
+              </div>
               <select
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
@@ -1282,9 +1319,9 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
                   cursor: 'pointer'
                 }}
               >
-                <option value="gemini-3.7-flash">gemini-3.7-flash (SOTA)</option>
-                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                <option value="gemini-3.1-pro">gemini-3.1-pro</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
               </select>
               <button
                 type="button"
@@ -1305,47 +1342,6 @@ export function NotebookUI({ runtime, onWorldReplace, onViewShowcase }: Notebook
               </button>
             </div>
           </div>
-
-          {showKeyInput && (
-            <div style={{
-              background: '#1e1e2e',
-              border: '1px solid #4f46e5',
-              borderRadius: '8px',
-              padding: '10px',
-              marginBottom: '12px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px'
-            }}>
-              <div style={{ fontSize: '11px', color: '#94a3b8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Gemini API Key (saved in browser localStorage):</span>
-                <button
-                  type="button"
-                  onClick={() => setShowKeyInput(false)}
-                  style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <input
-                  type="password"
-                  value={userApiKey}
-                  onChange={(e) => handleApiKeySave(e.target.value)}
-                  placeholder="Paste AI Studio API Key (AIzaSy...)"
-                  style={{
-                    flex: 1,
-                    background: '#0f172a',
-                    border: '1px solid #334155',
-                    color: '#f8fafc',
-                    borderRadius: '4px',
-                    padding: '4px 8px',
-                    fontSize: '12px'
-                  }}
-                />
-              </div>
-            </div>
-          )}
 
           <div ref={chatContainerRef} style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '12px' }}>
             {chatMessages.map((msg, idx) => (
@@ -1611,10 +1607,208 @@ function FrictionPainterWidget() {
   );
 }
 
+function DiscoveryPromptPanel({
+  runtime,
+  onWorldReplace
+}: {
+  runtime: WorldRuntime;
+  onWorldReplace?: (newRuntime: WorldRuntime) => void;
+}) {
+  const [prediction, setPrediction] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [evidenceText, setEvidenceText] = useState('');
+  const [evidenceRecorded, setEvidenceRecorded] = useState(false);
+  const [isAdapting, setIsAdapting] = useState(false);
+  const [adaptationMessage, setAdaptationMessage] = useState('');
+  const learningWorld = runtime.document.metadata?.learningWorld;
+  const rawClosure = learningWorld && typeof learningWorld === 'object' && 'experimentClosure' in learningWorld
+    ? learningWorld.experimentClosure
+    : undefined;
+  const parsed = ExperimentClosureSchema.safeParse(rawClosure);
+  if (!parsed.success) return null;
+  const closure = parsed.data;
+  const rawIntent = learningWorld && typeof learningWorld === 'object' && 'intent' in learningWorld
+    ? learningWorld.intent
+    : undefined;
+  const parsedIntent = LearningWorldIntentSchema.safeParse(rawIntent);
+
+  const adaptExperiment = async () => {
+    if (!parsedIntent.success || !onWorldReplace) {
+      setAdaptationMessage('A valid learning-world intent is required to adapt this experiment.');
+      return;
+    }
+    if (!evidenceText.trim()) {
+      setAdaptationMessage('Describe what happened and why before adapting; button presses alone are not evidence.');
+      return;
+    }
+    const store = useAppStore.getState();
+    if (!evidenceRecorded) {
+      store.recordLearnerObservation({ text: evidenceText.trim(), timestampMs: Date.now() });
+      store.recordLearnerAction({ type: 'explanation', text: evidenceText.trim(), timestampMs: Date.now() });
+      setEvidenceRecorded(true);
+    }
+    const episode = useAppStore.getState().learnerEpisode;
+    const hasPrediction = episode.actions.some(action => action.type === 'prediction');
+    const hasExperiment = episode.actions.some(action => action.type === 'parameter-change' || action.type === 'play');
+    const hasExplanation = episode.actions.some(action => action.type === 'explanation');
+    if (!hasPrediction || !hasExperiment || !hasExplanation) {
+      setAdaptationMessage('Make a prediction, run or manipulate the world, then explain the evidence before adapting.');
+      return;
+    }
+    setIsAdapting(true);
+    setAdaptationMessage('Reading your evidence…');
+    try {
+      const telemetrySummary = Object.values(runtime.document.entities).flatMap(entity => entity.capabilities.flatMap(capability =>
+        capability.type === 'simulation.causalModel'
+          ? [JSON.stringify(runtime.causalModels.getValues(entity.id, capability.id))]
+          : []
+      ));
+      const learnerModel = await WorldIntelligence.updateLearnerModel({
+        intent: parsedIntent.data,
+        episode,
+        telemetrySummary
+      }, {
+        traceId: store.intelligenceTrace?.traceId,
+        onTrace: store.appendIntelligenceStage
+      });
+      logger.info('ai', 'learnerModel.updated', { learnerModel, evidenceActionCount: episode.actions.length });
+      const next = await WorldIntelligence.chooseNextExperiment({
+        intent: parsedIntent.data,
+        learnerModel
+      }, {
+        traceId: store.intelligenceTrace?.traceId,
+        onTrace: store.appendIntelligenceStage
+      });
+      logger.info('ai', 'experimentDirector.decision', {
+        action: next.action,
+        challenge: next.challenge,
+        intendedEvidence: next.intendedEvidence,
+        hasRevisedIntent: Boolean(next.revisedIntent)
+      });
+      if (next.action === 'none' || !next.revisedIntent) {
+        setAdaptationMessage(next.challenge);
+        return;
+      }
+      setAdaptationMessage(`Building the next challenge: ${next.challenge}`);
+      const generated = await GenerativePipeline.generateFromIntent(
+        runtime.document.name,
+        next.revisedIntent
+      );
+      if (!generated.success || !generated.document) {
+        throw new Error(generated.errors?.join(' · ') || 'The next experiment could not be compiled.');
+      }
+      const load = await replaceWorld(generated.document);
+      if (!load.success || !load.runtime) {
+        throw new Error(load.errors?.join(' · ') || 'The next experiment could not be loaded.');
+      }
+      onWorldReplace(load.runtime);
+      if (generated.intelligenceTrace) useAppStore.getState().setIntelligenceTrace(generated.intelligenceTrace);
+      setAdaptationMessage(next.challenge);
+    } catch (error) {
+      setAdaptationMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsAdapting(false);
+    }
+  };
+
+  return (
+    <aside style={{
+      position: 'absolute',
+      left: '50%',
+      bottom: 150,
+      transform: 'translateX(-50%)',
+      width: 430,
+      maxWidth: 'calc(100vw - 40px)',
+      background: 'rgba(2, 6, 23, 0.9)',
+      border: '1px solid rgba(167, 139, 250, 0.4)',
+      borderRadius: 12,
+      padding: '11px 13px',
+      color: '#e2e8f0',
+      zIndex: 860,
+      pointerEvents: 'auto',
+      boxShadow: '0 12px 34px rgba(0,0,0,0.4)'
+    }} data-testid="prediction-experiment-loop">
+      <div style={{ fontSize: 11, fontWeight: 800, color: '#c4b5fd', marginBottom: 5 }}>Predict → change → observe</div>
+      {!submitted ? (
+        <>
+          <div style={{ fontSize: 12, lineHeight: 1.35, marginBottom: 7 }}>{closure.predictionPrompt}</div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              value={prediction}
+              onChange={event => setPrediction(event.target.value)}
+              aria-label="Learner prediction"
+              placeholder="I predict… because…"
+              style={{ flex: 1, border: '1px solid #475569', borderRadius: 7, background: '#0f172a', color: '#f8fafc', padding: '6px 8px' }}
+            />
+            <button
+              type="button"
+              disabled={!prediction.trim()}
+              onClick={() => {
+                useAppStore.getState().recordLearnerAction({
+                  type: 'prediction',
+                  text: prediction.trim(),
+                  timestampMs: Date.now()
+                });
+                setSubmitted(true);
+              }}
+              style={{ border: 0, borderRadius: 7, background: '#7c3aed', color: 'white', padding: '6px 10px', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Lock prediction
+            </button>
+          </div>
+        </>
+      ) : (
+        <div style={{ fontSize: 11, lineHeight: 1.45 }}>
+          <strong style={{ color: '#a7f3d0' }}>Now test it:</strong> {closure.learnerManipulation}<br />
+          <strong style={{ color: '#93c5fd' }}>Watch:</strong> {closure.observableEvidence}
+          <input
+            value={evidenceText}
+            onChange={event => {
+              setEvidenceText(event.target.value);
+              setEvidenceRecorded(false);
+            }}
+            aria-label="Learner evidence explanation"
+            placeholder="I observed… which suggests…"
+            style={{ width: '100%', marginTop: 7, border: '1px solid #475569', borderRadius: 7, background: '#0f172a', color: '#f8fafc', padding: '6px 8px' }}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
+            <button
+              type="button"
+              disabled={isAdapting || !parsedIntent.success}
+              onClick={adaptExperiment}
+              style={{ border: '1px solid #7c3aed', borderRadius: 7, background: '#4c1d95', color: 'white', padding: '5px 8px', cursor: 'pointer', fontWeight: 700 }}
+            >
+              {isAdapting ? 'Adapting…' : 'Use my evidence'}
+            </button>
+            {adaptationMessage && <span style={{ color: '#cbd5e1' }}>{adaptationMessage}</span>}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
 function ConceptParametersPanel({ runtime, onWorldReplace }: { runtime: WorldRuntime; onWorldReplace?: (newRuntime: WorldRuntime) => void }) {
   const [, setTick] = useState(0);
   if (!runtime?.document) return null;
-  const vars = (runtime.document.metadata?.manipulableVariables as any[]) || [];
+  const metadataVars = (runtime.document.metadata?.manipulableVariables as any[]) || [];
+  const causalVars = Object.values(runtime.document.entities).flatMap(entity => entity.capabilities.flatMap(capability =>
+    capability.type === 'simulation.causalModel'
+      ? capability.parameters.map(parameter => ({
+          id: parameter.id,
+          name: parameter.label,
+          unit: parameter.unit,
+          initialValue: parameter.value,
+          min: parameter.minimum,
+          max: parameter.maximum,
+          step: parameter.step,
+          property: parameter.id,
+          targetEntityId: entity.id,
+          causalModelCapabilityId: capability.id
+        }))
+      : []
+  ));
+  const vars = causalVars.length > 0 ? causalVars : metadataVars;
   const articulatedAssemblies = readArticulatedAssemblyMetadata(runtime.document.metadata?.articulatedAssemblies);
 
   if (!Array.isArray(vars) || vars.length === 0) return null;
@@ -1645,7 +1839,9 @@ function ConceptParametersPanel({ runtime, onWorldReplace }: { runtime: WorldRun
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {vars.map((v, idx) => {
           if (!v) return null;
-          const vKey = v.id || `var-${idx}`;
+          const vKey = v.causalModelCapabilityId && v.targetEntityId
+            ? `${v.targetEntityId}:${v.causalModelCapabilityId}:${v.id}`
+            : v.id || `var-${idx}`;
           const numVal = Number(v.initialValue ?? 0);
           const displayVal = isNaN(numVal) 
             ? String(v.initialValue ?? '') 
@@ -1667,8 +1863,33 @@ function ConceptParametersPanel({ runtime, onWorldReplace }: { runtime: WorldRun
                 value={isNaN(numVal) ? 1 : numVal}
                 onChange={(e) => {
                   const val = parseFloat(e.target.value);
-                  v.initialValue = val;
                   setTick(t => t + 1);
+                  useAppStore.getState().recordLearnerAction({
+                    type: 'parameter-change',
+                    parameterId: String(v.id ?? v.property),
+                    value: val,
+                    timestampMs: Date.now()
+                  });
+
+                  if (v.causalModelCapabilityId && v.targetEntityId) {
+                    const targetEntity = runtime.document.entities[v.targetEntityId];
+                    const nextCapabilities = structuredClone(targetEntity.capabilities);
+                    const model = nextCapabilities.find(capability =>
+                      capability.type === 'simulation.causalModel' && capability.id === v.causalModelCapabilityId
+                    );
+                    if (model?.type === 'simulation.causalModel') {
+                      const parameter = model.parameters.find(item => item.id === v.id);
+                      if (parameter) parameter.value = val;
+                      runtime.dispatchCommand({
+                        type: 'entity.update',
+                        entityId: v.targetEntityId,
+                        patch: { capabilities: nextCapabilities }
+                      });
+                    }
+                    return;
+                  }
+
+                  v.initialValue = val;
 
                   if (v.property === 'gravityScale' || (v.id && String(v.id).includes('gravity')) || (v.name && String(v.name).toLowerCase().includes('gravity'))) {
                     if (runtime.document?.regimeConfig) {

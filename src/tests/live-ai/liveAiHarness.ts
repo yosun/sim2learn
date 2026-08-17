@@ -1,3 +1,7 @@
+import { createServer, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import { handleWorldmaticaRequest } from '../../../server/http';
+
 const DEFAULT_LIVE_AI_TIMEOUT_MS = 45_000;
 
 function errorMessage(error: unknown): string {
@@ -5,18 +9,38 @@ function errorMessage(error: unknown): string {
 }
 
 export function requireLiveAiApiKey(): string {
-  const key = import.meta.env.VITE_GEMINI_API_KEY
-    || process.env.VITE_GEMINI_API_KEY
-    || process.env.GEMINI_API_KEY;
+  const key = process.env.GEMINI_API_KEY;
 
   if (!key) {
     throw new Error(
-      '[LIVE_AI_CONFIGURATION] Set VITE_GEMINI_API_KEY before running npm run test:live-ai. '
-      + 'Live-model checks are intentionally excluded from npm test and deterministic CI.'
+      '[LIVE_AI_CONFIGURATION] Set the server-only GEMINI_API_KEY before running npm run test:live-ai. '
+      + 'Never use a VITE_ key; live-model checks are intentionally excluded from npm test and deterministic CI.'
     );
   }
 
   return key;
+}
+
+export async function startLiveAiBackend(): Promise<() => Promise<void>> {
+  requireLiveAiApiKey();
+  const server: Server = createServer((request, response) => {
+    void handleWorldmaticaRequest(request, response).catch(error => {
+      response.statusCode = 500;
+      response.end(error instanceof Error ? error.message : String(error));
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address() as AddressInfo;
+  (globalThis as typeof globalThis & { __WORLDMATICA_BACKEND_URL__?: string })
+    .__WORLDMATICA_BACKEND_URL__ = `http://127.0.0.1:${address.port}`;
+  return async () => {
+    delete (globalThis as typeof globalThis & { __WORLDMATICA_BACKEND_URL__?: string })
+      .__WORLDMATICA_BACKEND_URL__;
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  };
 }
 
 export function assertLiveModelWasUsed(response: {

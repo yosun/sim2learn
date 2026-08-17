@@ -1,4 +1,4 @@
-import { WorldCommand, WorldCommandSchema } from '../commands/schema';
+import { WorldCommand } from '../commands/schema';
 import { CanonicalWorldDocument } from '../document/schema';
 import {
   migrateWorldDocument,
@@ -6,12 +6,19 @@ import {
   validateSemanticCompatibility,
   normalizeWorldDocument
 } from '../document/pipeline';
-import { ModuleRegistry } from '../runtime/WorldRuntime';
 import skateboardWorld from '../../worlds/skateboard-incline/skateboard.world.json';
 import { formatConnectivityError, FormattedConnectivityError } from './connectivityErrors';
 import { logger } from '../logging/Logger';
 
-import { GenerativePipeline } from './GenerativePipeline';
+import {
+  GenerativePipeline,
+  type GenerativePipelineOptions,
+  type GenerativePipelineProgress
+} from './GenerativePipeline';
+import { WorldIntelligence } from './WorldIntelligence';
+import { WorldIntelligenceGatewayError } from './WorldIntelligenceGatewayClient';
+import type { LearnerEpisode, LearningWorldIntent, WorldIntelligenceTrace } from './intelligenceSchemas';
+import type { InspectionEvidence, WorldPlan } from './types';
 
 export interface ChatMessage {
   role: 'user' | 'model';
@@ -26,8 +33,34 @@ export interface GeminiResponse {
   suggestedAuthor?: string;
   connectivityError?: FormattedConnectivityError;
   usedFallback?: boolean;
-  plan?: any;
-  evidence?: any;
+  plan?: WorldPlan;
+  evidence?: InspectionEvidence;
+  worldIntent?: LearningWorldIntent;
+  intelligenceTrace?: WorldIntelligenceTrace;
+  requiresWorldGeneration?: boolean;
+}
+
+/** An end-to-end user-facing budget; individual provider operations retain their own shorter limits. */
+export const WORLD_GENERATION_DEADLINE_MS = 360_000;
+
+export type GeminiRequestOptions = GenerativePipelineOptions;
+
+export type GenerationDeadline = Readonly<{
+  signal: AbortSignal;
+  cancel: () => void;
+}>;
+
+export function createGenerationDeadline(
+  timeoutMs: number = WORLD_GENERATION_DEADLINE_MS
+): GenerationDeadline {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => {
+    controller.abort(new Error('World generation deadline exceeded before an executable world was ready'));
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    cancel: () => clearTimeout(timeout)
+  };
 }
 
 /**
@@ -59,9 +92,30 @@ export function isExplicitWorldCreationRequest(prompt: string): boolean {
   const normalized = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
   const creationVerb = '(?:create|build|generate|design|construct|make|start|set up)';
   const worldNoun = '(?:world|simulation|experiment|lab|scene)';
-
-  return new RegExp(`\\b${creationVerb}\\b.{0,100}\\b${worldNoun}\\b`, 'i').test(normalized)
+  const createsNamedWorld = new RegExp(`\\b${creationVerb}\\b.{0,100}\\b${worldNoun}\\b`, 'i').test(normalized)
     || new RegExp(`\\b${worldNoun}\\b.{0,60}\\b${creationVerb}\\b`, 'i').test(normalized);
+
+  // "Create an umbrella" is an executable creation request, not an incremental
+  // modification. Route it directly to semantic design so it cannot first hit
+  // the World Author's discriminated-union response contract.
+  const createsObject = new RegExp(
+    `^(?:please\\s+)?(?:can you\\s+)?${creationVerb}\\s+(?:me\\s+)?(?:a|an|the|some)\\s+[a-z0-9][a-z0-9 ,'’-]{0,100}[.!?]?$`,
+    'i'
+  ).test(normalized);
+
+  return createsNamedWorld || createsObject;
+}
+
+/**
+ * The AI Creator is an experiment generator, so direct conceptual-learning
+ * prompts should enter semantic design without spending a model call asking
+ * whether the learner wanted prose. Incremental edits still go through the
+ * World Author against the current canonical document.
+ */
+export function isExplanatoryWorldRequest(prompt: string): boolean {
+  const normalized = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+  return /^(?:why|how)\b/.test(normalized)
+    || /^(?:help me understand|show me how|teach me|make .+ intuitive)\b/.test(normalized);
 }
 
 /**
@@ -190,31 +244,24 @@ export function getTargetRelativePlacement(
 }
 
 export class GeminiService {
-  public static getConfiguredApiKey(): string | undefined {
-    const isTestMode = (import.meta as any).env?.MODE === 'test';
-    let storedKey: string | null = null;
-    if (!isTestMode) {
-      try {
-        if (typeof localStorage !== 'undefined' && localStorage?.getItem) {
-          storedKey = localStorage.getItem('GEMINI_API_KEY') || localStorage.getItem('VITE_GEMINI_API_KEY');
-        }
-      } catch {}
+  public static async isBackendConfigured(signal?: AbortSignal): Promise<boolean> {
+    try {
+      return await WorldIntelligence.isBackendConfigured(signal);
+    } catch {
+      return false;
     }
-
-    const globalRuntimeKey = (globalThis as any).GEMINI_API_KEY;
-    const explicitRuntimeKey = isTestMode
-      ? globalRuntimeKey
-      : (typeof window !== 'undefined' ? ((window as any).GEMINI_API_KEY || storedKey) : undefined) || globalRuntimeKey;
-    const environmentKey = isTestMode
-      ? undefined
-      : (import.meta as any).env?.VITE_GEMINI_API_KEY;
-    return explicitRuntimeKey || environmentKey;
   }
 
   public static async processUserPrompt(
     history: ChatMessage[],
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.7-flash"
+    modelName: string = "gemini-3.6-flash",
+    cognitionContext?: Readonly<{
+      learnerEpisode?: LearnerEpisode;
+      recentInteractionHistory?: readonly string[];
+      currentLearningObjective?: string;
+    }>,
+    requestOptions: GeminiRequestOptions = {}
   ): Promise<GeminiResponse> {
     if (!history || history.length === 0) {
       throw new TypeError("Cannot read properties of undefined (reading 'content')");
@@ -224,91 +271,116 @@ export class GeminiService {
       throw new TypeError("Cannot read properties of undefined (reading 'toLowerCase')");
     }
     const prompt = typeof rawPrompt === 'string' ? rawPrompt : '';
+    const reportProgress = (progress: GenerativePipelineProgress) => {
+      requestOptions.onProgress?.(progress);
+      logger.info('ai', 'ai.generation.progress', {
+        traceId: requestOptions.traceId,
+        stage: progress.stage,
+        message: progress.message
+      });
+    };
     logger.debug('ai', 'ai.service.processStart', {
       promptText: prompt,
       promptLength: prompt.length,
       model: modelName,
+      traceId: requestOptions.traceId
     });
 
-    const lowerPrompt = prompt.toLowerCase();
-    const isWorldCreationRequest = isExplicitWorldCreationRequest(prompt);
-    const isArticulatedAssemblyRequest =
-      lowerPrompt.includes('pendulum') ||
-      lowerPrompt.includes('robot arm') ||
-      lowerPrompt.includes('hanging chain') ||
-      lowerPrompt.includes('articulated') ||
-      lowerPrompt.includes('spring-linked') ||
-      lowerPrompt.includes('spring linked');
+    const isWorldCreationRequest = isExplicitWorldCreationRequest(prompt)
+      || isExplanatoryWorldRequest(prompt);
 
-    // This is a complete explanatory request, not an underspecified object request.
-    // Keep semantic planning separate from deterministic physical realization so the
-    // live API cannot replace a working experiment with arbitrary schema-valid JSON.
-    if (isArticulatedAssemblyRequest) {
-      const generated = await GenerativePipeline.generateWorld(prompt, undefined, modelName);
-      if (generated.success && generated.document) {
-        return {
-          text: generated.userFacingSummary || 'Created an articulated dynamics experiment.',
-          newWorldDocument: generated.document,
-          reasoning: `Deterministic experiment realization (${generated.evidence?.expectations.filter(e => e.passed).length || 0} behavioral expectations passed).`,
-          suggestedAuthor: `GenerativePipeline (${modelName})`,
-          plan: generated.plan,
-          evidence: generated.evidence,
-          usedFallback: false
-        };
-      }
-    }
-
-    const apiKey = this.getConfiguredApiKey();
-    
     let connError: FormattedConnectivityError | undefined;
+    let backendRequestId: string | undefined;
 
-    if (apiKey) {
-      try {
-        const response = await this.callGeminiAPI(apiKey, history, document, modelName);
-        if (response) {
-          response.usedFallback = false;
-          logger.info('ai', 'ai.service.apiSuccess', {
-            model: modelName,
-            hasCommand: !!response.command,
-            hasWorldDocument: !!response.newWorldDocument,
-          });
-          if (!isWorldCreationRequest || response.newWorldDocument) {
-            return response;
+    try {
+      reportProgress({
+        stage: 'routing',
+        message: isWorldCreationRequest
+          ? 'Preparing an executable learning world.'
+          : 'Interpreting your requested change.'
+      });
+      const response: GeminiResponse | null = isWorldCreationRequest
+        ? {
+            text: 'Designing an interactive experiment for this learning request.',
+            reasoning: 'Deterministic AI Creator routing selected the semantic learning-world pipeline.',
+            requiresWorldGeneration: true,
+            usedFallback: false
           }
-
-          // A model may confidently say that it created a world while omitting
-          // the executable document, or after emitting a document that failed
-          // validation. Do not surface that prose as a successful operation.
-          logger.warn('ai', 'ai.service.apiWorldContractMiss', {
-            model: modelName,
-            hasCommand: !!response.command,
-            textLength: response.text?.length || 0,
-          });
-        }
-      } catch (err) {
-        connError = formatConnectivityError(err);
-        logger.warn('ai', 'ai.service.apiFallback', {
+        : await this.callGeminiAPI(
+            history,
+            document,
+            modelName,
+            cognitionContext?.recentInteractionHistory,
+            requestOptions
+          );
+      if (response) {
+        response.usedFallback = false;
+        logger.info('ai', isWorldCreationRequest ? 'ai.service.generationRouted' : 'ai.service.apiSuccess', {
           model: modelName,
-          errorMessage: connError.message,
-          technicalDetails: connError.technicalDetails,
+          traceId: requestOptions.traceId,
+          hasCommand: !!response.command,
+          hasWorldDocument: !!response.newWorldDocument,
         });
+        if (response.requiresWorldGeneration || isWorldCreationRequest) {
+          const generated = await GenerativePipeline.generateWorld(prompt, 'server', modelName, {
+            currentWorld: document,
+            learnerEpisode: cognitionContext?.learnerEpisode,
+            recentInteractionHistory: cognitionContext?.recentInteractionHistory,
+            currentLearningObjective: cognitionContext?.currentLearningObjective
+          }, requestOptions);
+          if (!generated.success || !generated.document) {
+            throw new Error(generated.errors?.join(' · ') || 'Gemini could not compile a valid learning world.');
+          }
+          reportProgress({ stage: 'ready', message: 'Executable world validated and ready to load.' });
+          return {
+            text: generated.userFacingSummary || response.text,
+            newWorldDocument: generated.document,
+            reasoning: 'Gemini semantic design compiled through deterministic Worldmatica capabilities.',
+            suggestedAuthor: `WorldIntelligence (${modelName})`,
+            plan: generated.plan,
+            evidence: generated.evidence,
+            worldIntent: generated.worldIntent,
+            intelligenceTrace: generated.intelligenceTrace,
+            usedFallback: false
+          };
+        }
+        return response;
       }
+    } catch (err) {
+      backendRequestId = err instanceof WorldIntelligenceGatewayError ? err.requestId : undefined;
+      connError = formatConnectivityError(err);
+      logger.warn('ai', 'ai.service.apiFallback', {
+        model: modelName,
+        traceId: requestOptions.traceId,
+        backendRequestId,
+        errorMessage: connError.message,
+        technicalDetails: connError.technicalDetails,
+      });
     }
 
-    // Open-ended Generative Pipeline & High-precision Schema Intent Resolver (fallback / offline mode)
+    const isExplicitFixtureMode = import.meta.env.MODE === 'test'
+      || import.meta.env.VITE_ENABLE_DETERMINISTIC_AI_FIXTURE === 'true';
+    if (!isExplicitFixtureMode) {
+      const error = new Error(connError?.message || 'Gemini API key is required. The current world was left unchanged.');
+      Object.assign(error, { requestId: backendRequestId });
+      throw error;
+    }
+
+    // Explicit deterministic fixture for unit tests and opt-in offline development.
     const result = await this.parseIntentFallbackAsync(
       prompt,
       document,
       modelName,
       // Creation recovery must be deterministic. Reusing the same live model
       // here could repeat the missing-document response that triggered recovery.
-      isWorldCreationRequest ? undefined : apiKey
+      undefined
     );
     result.usedFallback = true;
     if (connError) {
       result.connectivityError = connError;
     }
     logger.info('ai', 'ai.service.fallbackResolved', {
+      traceId: requestOptions.traceId,
       hasCommand: !!result.command,
       hasWorldDocument: !!result.newWorldDocument,
       hasConnectivityError: !!connError,
@@ -325,261 +397,55 @@ export class GeminiService {
   }
 
   private static async callGeminiAPI(
-    apiKey: string,
     history: ChatMessage[],
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.7-flash"
+    modelName: string = "gemini-3.6-flash",
+    recentInteractionHistory?: readonly string[],
+    requestOptions: GeminiRequestOptions = {}
   ): Promise<GeminiResponse | null> {
-    const entitiesSummary = Object.values(document.entities).map(e => `${e.id} (${e.name})`).join(', ');
-    const modulesSummary = Object.keys(ModuleRegistry).join(', ');
-
-    const systemPrompt = `You are the LearnMagical Spatial Notebook AI assistant.
-Your goal is to help users author, modify, and understand a 3D physical simulation world defined by declarative data documents.
-
-ARCHITECTURAL INVARIANTS & COMPLIANCE RULES:
-1. The Semantic World Document is the durable source of truth. Imperative code injection or raw JavaScript execution (eval, Function) is strictly prohibited.
-2. All modifications MUST be expressed as declarative data matching canonical Zod schemas.
-3. Rotation representations MUST NOT be unlabelled arrays; use normalized Quaternions ({ "type": "quaternion", "value": [x, y, z, w] }) or Euler objects ({ "type": "euler", "order": "XYZ", "unit": "rad", "value": [x, y, z] }).
-4. Active Entities in world: [${entitiesSummary}].
-5. Available Modules: [${modulesSummary}].
-
-CONCISE RUNTIME RESPONSE FORMATTING:
-- Keep conversational text explanations brief, clear, and focused for live simulation runtime (1 to 3 short sentences maximum).
-- Avoid unnecessary filler, long introductory disclaimers, or multi-paragraph text blocks.
-
-If the user asks to CREATE A NEW WORLD (e.g. "create a rocket world", "build a lunar lander", "create skateboard world"):
-Respond conversationally and include a markdown JSON block:
-\`\`\`json world_document
-{
-  "schemaVersion": "0.2.0",
-  "id": "world.customId",
-  "name": "World Name",
-  "version": 1,
-  "metadata": { "description": "Description" },
-  "entities": {
-    "entity-id": {
-      "id": "entity-id",
-      "name": "Entity Name",
-      "transform": {
-        "position": [0, 1, 0],
-        "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] }
-      },
-      "capabilities": [
-        { "id": "e-rb", "type": "physics.rigidBody", "isStatic": false, "massKg": 1.0 },
-        { "id": "e-collider", "type": "physics.collider", "shape": { "type": "box", "sizeMeters": [1, 1, 1] } },
-        { "id": "e-visual", "type": "visual.mesh", "shape": { "type": "box", "sizeMeters": [1, 1, 1] }, "color": "#3b82f6" }
-      ]
-    }
-  },
-  "observables": [],
-  "installedModules": []
-}
-\`\`\`
-
-PLANNING & CLARIFICATION PHASE (Simulate to Learn):
-If the user's request is vague or underspecified (e.g. "create a seesaw", "build a pendulum"), DO NOT generate a JSON world command immediately.
-Instead, respond with a conversational text asking them what they want to learn about it, or at what level (e.g. "To build the best simulation for you, what specific physics concepts do you want to learn about with this seesaw? Should we focus on torque, equilibrium, or something else?").
-Do NOT ask for transform details (like specific lengths or masses), as the user can edit those via the UI.
-Once the user clarifies their learning goals, generate the world using the archetypes below. All simulations of generalized types should be physically true and modular.
-
-PHYSICS MECHANICS OBJECT ARCHETYPES:
-- VEHICLES / LOCOMOTION (e.g. "add a train", "add a cart", "add a car", "add a rover"):
-  Create dynamic entity with physics.rigidBody (isStatic: false, massKg: 10-100), physics.collider, visual.mesh, and optional physics.thruster for propulsion.
-- WINCHES / PULLEYS / CONNECTORS (e.g. "add a pulley", "add a winch", "add a crane"):
-  Create elevated entity ([0, 5, 0]), physics.rigidBody (isStatic: true), cylinder visual.mesh, physics.thruster winch force, and physics.spring cable tethers (stiffness: 500, damping: 45, restLengthMeters: 0.5) to targets.
-- RIDERS / OBJECT COMPOSITION (e.g. "add a person to our skateboard", "add a rider to the car", "place box on cart"):
-  Position the new entity directly on top of the target entity ([targetX, targetY + height, targetZ]), dynamic physics.rigidBody (massKg: 50-80), collider, visual.mesh, and attach a fixed physics.joint capability: { "id": "rider-joint", "type": "physics.joint", "jointType": "fixed", "targetEntityId": "target-entity-id" }.
-- PENDULUMS / OSCILLATORS (e.g. "add a pendulum", "tether mass"):
-  Create dynamic mass with physics.rigidBody (isStatic: false), sphere visual.mesh, and physics.spring connecting to targetPoint ([0, 5, 0]) or anchor entity.
-- PAYLOADS / MASS LOADS (e.g. "add a bear", "add a weight", "add a crate"):
-  Create dynamic entity with physics.rigidBody (isStatic: false, massKg: 2-20), physics.collider, and visual.mesh with distinct geometry/color.
-- SEESAWS / LEVERS (e.g. "add a seesaw", "ap physics see saw"):
-  Create a static fulcrum (isStatic: true) and a long plank (isStatic: false). Connect the plank to the fulcrum using a true physical joint: { "id": "fulcrum-joint", "type": "physics.joint", "jointType": "revolute", "targetEntityId": "fulcrum-id", "axis": [0, 0, 1] }. This ensures the simulation is physically true and modular.
-- AIR RESISTANCE / TERMINAL VELOCITY / FORCE FIELDS (e.g. "add air drag", "simulate terminal velocity", "add wind", "custom force"):
-  Attach a \`physics.forceField\` capability to specify per-frame mathematical vector expressions for [Fx, Fy, Fz] using variables (x, y, z, vx, vy, vz, speed, mass, t).
-  Example for Fluid Drag / Terminal Velocity:
-  { "id": "air-drag", "type": "physics.forceField", "forceExpression": { "x": "0", "y": "-0.5 * 1.225 * 0.47 * 0.1 * vy * abs(vy)", "z": "0" } }
-  Example for Wind:
-  { "id": "wind-force", "type": "physics.forceField", "forceExpression": { "x": "15", "y": "0", "z": "0" } }
-- STRUCTURES / PLATFORMS (e.g. "add a ramp", "add a platform", "add a tree"):
-  Create static entity with physics.rigidBody (isStatic: true), physics.collider, visual.mesh, and hasSurface.
-- INTERACTIVITY / CONTROLLERS (e.g. "make it controllable", "add keyboard controls", "make it interactive"):
-  Attach the \`logic.rules\` capability to dynamic objects to map keyboard input to physics actions. Make sure to use \`isStatic: false\` on the rigid body so it can move. You may optionally set \`gravityScale: 0\` if you don't want it to fall. Example:
-  { "id": "e-rules", "type": "logic.rules", "rules": [
-      { "trigger": { "type": "input.keyDown", "key": "ArrowUp" }, "action": { "type": "physics.applyForce", "vector": [0, 0, -20], "isLocal": true } },
-      { "trigger": { "type": "input.keyPress", "key": "Space" }, "action": { "type": "physics.applyImpulse", "vector": [0, 50, 0] } }
-  ]}
-
-If the user asks to ADD AN ENTITY (e.g. "add a train", "add a pulley", "add a bear", "add a tree", "create platform"):
-Respond conversationally and include a markdown JSON block:
-\`\`\`json world_command
-{
-  "type": "entity.create",
-  "entity": {
-    "id": "tree-1",
-    "name": "Tree",
-    "transform": {
-      "position": [2, 1.5, -1],
-      "rotation": { "type": "quaternion", "value": [0, 0, 0, 1] }
-    },
-    "capabilities": [
-      { "id": "tree-1-rb", "type": "physics.rigidBody", "isStatic": true },
-      { "id": "tree-1-collider", "type": "physics.collider", "shape": { "type": "cylinder", "sizeMeters": [0.8, 3, 0.8] }, "friction": 0.8 },
-      { "id": "tree-1-visual", "type": "visual.mesh", "shape": { "type": "cylinder", "sizeMeters": [0.8, 3, 0.8] }, "color": "#166534" }
-    ]
-  }
-}
-\`\`\`
-
-If the user asks to MODIFY AN ENTITY (e.g. "make it heavier", "change color to blue"):
-Respond conversationally and include a markdown JSON block:
-\`\`\`json world_command
-{
-  "type": "entity.update",
-  "entityId": "target-entity-id",
-  "patch": { "massKg": 5.0, "color": "#3b82f6" }
-}
-\`\`\`
-
-If the user asks to INSTALL OR REMOVE A MODULE (e.g. "add friction painting", "show velocity vectors", "turn off friction"):
-Respond conversationally and include a markdown JSON block:
-\`\`\`json world_command
-{
-  "type": "module.install",
-  "moduleId": "lens.velocityVector" | "interaction.frictionPainting" | "physics.energy.kinetic" | "physics.energy.potential" | "lens.challenge",
-  "moduleVersion": "1.0.0",
-  "bindings": { "target": "entity-id" }
-}
-\`\`\`
-
-If no command or world modification is needed, respond conversationally with text.`;
-
-    const contents = history.map(msg => ({
-      role: msg.role === 'model' ? 'model' : 'user',
-      parts: [{ text: msg.content }]
-    }));
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-    const payload = {
-      system_instruction: {
-        parts: [{ text: systemPrompt }]
-      },
-      contents,
-      generationConfig: {
-        temperature: 0.2
+    const response = await WorldIntelligence.respondToWorldRequest({ history, document, recentInteractionHistory }, {
+      model: modelName,
+      traceId: requestOptions.traceId,
+      signal: requestOptions.signal,
+      onTrace: stage => {
+        logger.info('ai', 'ai.gateway.trace', {
+          traceId: requestOptions.traceId,
+          backendRequestId: stage.requestId,
+          operation: stage.operation,
+          attempt: stage.attempt,
+          status: stage.status,
+          latencyMs: stage.latencyMs
+        });
       }
-    };
-
-    let res: Response;
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
     });
-
-    if (!res.ok) {
-      throw new Error(`API HTTP ${res.status} (${res.statusText || 'Error'})`);
+    if (response.kind === 'command') {
+      return {
+        text: response.text,
+        command: response.command,
+        reasoning: response.reasoning,
+        suggestedAuthor: `WorldIntelligence (${modelName})`
+      };
     }
-
-    const data = await res.json();
-    const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!textResult) return null;
-
-    let command: WorldCommand | undefined;
-    let newWorldDocument: CanonicalWorldDocument | undefined;
-    let reasoning: string | undefined;
-    let suggestedAuthor: string | undefined;
-    let cleanText = textResult;
-
-    // Check for world_document block
-    const docMatch = textResult.match(/```json(?:\s+world_document)?\s*([\s\S]*?)```/i) ||
-      (textResult.includes('"entities"') && textResult.match(/```json\s*([\s\S]*?)```/i));
-
-    if (docMatch) {
-      try {
-        const rawDoc = JSON.parse(docMatch[1].trim());
-        
-        // Auto-name if left as Empty Sandbox
-        if (rawDoc.name === "Empty Sandbox" || !rawDoc.name) {
-          rawDoc.name = `AI Generated World (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
-        }
-        
-        // Strip invalid installedModules that lack installationId (causes Zod validation failure)
-        if (Array.isArray(rawDoc.installedModules)) {
-          rawDoc.installedModules = rawDoc.installedModules.filter((m: any) => 
-            m && m.installationId && m.moduleId && m.installedAtRevision !== undefined
-          );
-        }
-
-        newWorldDocument = this.validateAndNormalizeDocument(rawDoc);
-        cleanText = textResult.replace(docMatch[0], '').trim();
-        reasoning = "Generated new world document.";
-        suggestedAuthor = `Gemini (${modelName})`;
-        return { text: cleanText, newWorldDocument, reasoning, suggestedAuthor };
-      } catch (e) {
-        logger.warn('ai', 'ai.service.zodValidationFail', {
-          target: 'world_document',
-          errorMessage: (e as Error)?.message || String(e),
-        });
-      }
+    if (response.kind === 'world-request') {
+      return {
+        text: response.text,
+        reasoning: response.reasoning,
+        suggestedAuthor: `WorldIntelligence (${modelName})`,
+        requiresWorldGeneration: true
+      };
     }
-
-    // Check for world_command block or general json command block
-    const cmdMatch = textResult.match(/```json(?:\s+world_command)?\s*([\s\S]*?)```/i) ||
-      (!docMatch && textResult.match(/```json\s*([\s\S]*?)```/i));
-
-    if (cmdMatch) {
-      try {
-        const parsed = JSON.parse(cmdMatch[1].trim());
-        
-        let candidateCommand: any = parsed;
-        if (!parsed.type && parsed.moduleId) {
-          candidateCommand = {
-            type: "module.install",
-            moduleId: parsed.moduleId,
-            moduleVersion: "1.0.0",
-            bindings: parsed.targetEntityId ? { target: parsed.targetEntityId } : {},
-            bindingMode: "explicit",
-            contribution: {
-              author: parsed.author || "LearnMagical AI",
-              message: parsed.reasoning || "Generated command"
-            }
-          };
-        }
-
-        const parseResult = WorldCommandSchema.safeParse(candidateCommand);
-        if (parseResult.success) {
-          command = parseResult.data;
-          reasoning = parsed.reasoning || "Generated world command.";
-          suggestedAuthor = parsed.author || "LearnMagical AI";
-          cleanText = textResult.replace(cmdMatch[0], '').trim();
-        } else {
-          logger.warn('ai', 'ai.service.zodValidationFail', {
-            target: 'command',
-            errorMessage: JSON.stringify(parseResult.error.format()),
-          });
-        }
-      } catch (e) {
-        logger.warn('ai', 'ai.service.jsonParseFail', {
-          errorMessage: (e as Error)?.message || String(e),
-        });
-      }
-    }
-
     return {
-      text: cleanText,
-      command,
-      newWorldDocument,
-      reasoning,
-      suggestedAuthor
+      text: response.text,
+      reasoning: response.reasoning,
+      suggestedAuthor: `WorldIntelligence (${modelName})`
     };
   }
 
   public static async parseIntentFallbackAsync(
     prompt: string,
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.7-flash",
-    apiKey?: string
+    modelName: string = "gemini-3.6-flash",
+    _providerMode?: 'server'
   ): Promise<GeminiResponse> {
     const lower = prompt.toLowerCase();
     const fallbackRes = this.parseIntentFallback(prompt, document, modelName);
@@ -608,7 +474,7 @@ If no command or world modification is needed, respond conversationally with tex
 
     // 2. Open-ended World Creation via GenerativePipeline (All physical queries & prompt intents)
     try {
-      const genResult = await GenerativePipeline.generateWorld(prompt, apiKey, modelName);
+      const genResult = await GenerativePipeline.generateWorld(prompt, undefined, modelName);
       if (genResult.success && genResult.document) {
         return {
           text: genResult.userFacingSummary || `Created 3D simulation for: "${prompt}"`,
@@ -617,7 +483,7 @@ If no command or world modification is needed, respond conversationally with tex
           suggestedAuthor: `GenerativePipeline (${modelName})`,
           plan: genResult.plan,
           evidence: genResult.evidence,
-          usedFallback: !apiKey
+          usedFallback: true
         };
       }
     } catch (e) {
@@ -630,7 +496,7 @@ If no command or world modification is needed, respond conversationally with tex
   private static parseIntentFallback(
     prompt: string,
     document: CanonicalWorldDocument,
-    modelName: string = "gemini-3.7-flash"
+    modelName: string = "gemini-3.6-flash"
   ): GeminiResponse {
     const lower = prompt.toLowerCase();
 

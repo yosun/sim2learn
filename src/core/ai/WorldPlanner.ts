@@ -16,93 +16,24 @@ import {
   SemanticObservableRequest,
   ArticulatedAssemblySpec
 } from './types';
-import { CapabilityGuard } from './CapabilityGuard';
 import { ExperimentDesigner } from './ExperimentDesigner';
 import { logger } from '../logging/Logger';
 
 export class WorldPlanner {
   /**
    * Main entry point: converts a natural language prompt into a structured WorldPlan.
-   * Uses LLM when API key is available, or structured semantic decomposition when offline.
+   * This is the explicit deterministic offline/test fixture. Production model
+   * planning is owned by the server-side World Intelligence gateway.
    */
-  public static async generatePlan(
-    prompt: string,
-    apiKey?: string,
-    modelName: string = 'gemini-3.7-flash'
-  ): Promise<WorldPlan> {
+  public static async generatePlan(prompt: string): Promise<WorldPlan> {
     if (!prompt || !prompt.trim()) {
       throw new Error('Prompt cannot be empty');
     }
 
     const cleanPrompt = prompt.trim();
-    logger.debug('ai', 'planner.start', { prompt: cleanPrompt, hasApiKey: !!apiKey });
+    logger.debug('ai', 'planner.start', { prompt: cleanPrompt, mode: 'deterministic-fixture' });
 
-    if (apiKey) {
-      try {
-        const plan = await this.callLLMForPlan(cleanPrompt, apiKey, modelName);
-        if (plan) {
-          logger.info('ai', 'planner.llmSuccess', { goal: plan.learningGoal });
-          ExperimentDesigner.designExperiment(plan);
-          return plan;
-        }
-      } catch (err: any) {
-        logger.warn('ai', 'planner.llmFallback', { error: err?.message || String(err) });
-      }
-    }
-
-    // Fallback: Structured Semantic Decomposition Pipeline
     return this.parseCompositionalIntent(cleanPrompt);
-  }
-
-  /**
-   * Calls Gemini API to produce an open-ended JSON WorldPlan.
-   */
-  private static async callLLMForPlan(
-    prompt: string,
-    apiKey: string,
-    modelName: string
-  ): Promise<WorldPlan | null> {
-    const supportedCapabilities = CapabilityGuard.getSupportedCapabilityTypes().join(', ');
-    const supportedModules = CapabilityGuard.getSupportedModuleIds().join(', ');
-
-    const systemPrompt = `You are the Worldmatica AI Spatial Architect.
-Given a natural-language prompt for a 3D physical world or experiment, convert it into a structured WorldPlan JSON object.
-
-SUPPORTED CAPABILITIES IN RUNTIME:
-[${supportedCapabilities}]
-
-SUPPORTED MODULES IN RUNTIME:
-[${supportedModules}]
-
-OUTPUT FORMAT RULES:
-Return ONLY a valid JSON object matching the WorldPlan schema below. Include a semanticDecomposition object containing actors, environments, fields, constraints, boundaries, drivers, requestedComparisons, observables, and qualitativeGoals.`;
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-    const payload = {
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.1 }
-    };
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    if (!res.ok) {
-      throw new Error(`LLM HTTP ${res.status}: ${res.statusText}`);
-    }
-
-    const data = await res.json();
-    const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!textResult) return null;
-
-    const jsonMatch = textResult.match(/```json\s*([\s\S]*?)```/i) || textResult.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-
-    const rawPlan = JSON.parse(typeof jsonMatch[0] === 'string' && jsonMatch[0].startsWith('```') ? jsonMatch[1] : jsonMatch[0]);
-    return rawPlan as WorldPlan;
   }
 
   /**

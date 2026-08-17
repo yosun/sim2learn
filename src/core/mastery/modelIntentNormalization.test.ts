@@ -36,8 +36,22 @@ function explanatoryContext() {
 
 function geminiResponse(payload: unknown): Response {
   return new Response(JSON.stringify({
-    modelVersion: 'gemini-3.7-flash',
-    candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }]
+    requestId: 'gateway-test-request',
+    data: payload,
+    trace: {
+      operation: 'classifyExperimentIntent',
+      role: 'experiment-intent-classifier',
+      requestType: 'structured-text',
+      requestId: 'gateway-test-request',
+      model: 'gemini-3.7-flash',
+      startedAt: '2026-08-17T00:00:00.000Z',
+      latencyMs: 1,
+      attempt: 1,
+      status: 'success',
+      responseReceived: true,
+      imageInput: { present: false },
+      inputSummary: 'test'
+    }
   }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 }
 
@@ -285,7 +299,7 @@ describe('Gemini classifier telemetry', () => {
       'A generic parameter request.',
       explanatoryContext(),
       activeContext,
-      'test-key'
+      'server'
     );
 
     expect(result.provenance?.disposition).toBe('accepted');
@@ -305,7 +319,7 @@ describe('Gemini classifier telemetry', () => {
       'A generic layout request.',
       explanatoryContext(),
       activeContext,
-      'test-key'
+      'server'
     );
 
     expect(result.provenance?.disposition).toBe('normalized');
@@ -324,7 +338,7 @@ describe('Gemini classifier telemetry', () => {
       'A generic open inquiry.',
       explanatoryContext(),
       activeContext,
-      'test-key'
+      'server'
     );
 
     expect(result.provenance).toMatchObject({

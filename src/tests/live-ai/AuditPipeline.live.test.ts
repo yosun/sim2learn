@@ -1,9 +1,17 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GenerativePipeline } from '../../core/ai/GenerativePipeline';
 import { WorldPlanner } from '../../core/ai/WorldPlanner';
-import { requireLiveAiApiKey, runLiveAiCheck } from './liveAiHarness';
+import { runLiveAiCheck, startLiveAiBackend } from './liveAiHarness';
 
-const apiKey = requireLiveAiApiKey();
+let stopBackend: (() => Promise<void>) | undefined;
+
+beforeAll(async () => {
+  stopBackend = await startLiveAiBackend();
+});
+
+afterAll(async () => {
+  await stopBackend?.();
+});
 
 const livePrompts = [
   'What would happen to a suited human submerged in a dense liquid?',
@@ -23,7 +31,7 @@ describe('Live Gemini generative pipeline audit', () => {
     it(`generates a validated world for: ${prompt}`, () => runLiveAiCheck(prompt, async () => {
       const fallbackSpy = vi.spyOn(WorldPlanner, 'parseCompositionalIntent');
       try {
-        const result = await GenerativePipeline.generateWorld(prompt, apiKey, 'gemini-3.7-flash');
+        const result = await GenerativePipeline.generateWorld(prompt, 'server', 'gemini-3.6-flash');
         if (fallbackSpy.mock.calls.length > 0) {
           throw new Error('[LIVE_AI_MODEL_FALLBACK] Gemini planning failed or returned an invalid response, so the local semantic planner took over.');
         }

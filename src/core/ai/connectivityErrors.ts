@@ -32,6 +32,20 @@ export function formatConnectivityError(err: unknown): FormattedConnectivityErro
   }
 
   if (
+    errStr.includes('World generation deadline exceeded') ||
+    errStr.includes('backend request timed out') ||
+    errStr.includes(' timed out')
+  ) {
+    return {
+      title: 'AI Generation Timed Out',
+      message: 'The experiment could not be prepared within the generation time limit. Your current world was left unchanged.',
+      isOffline: false,
+      actionHint: 'Try a narrower request or retry. The diagnostics trace can identify the stage that exceeded the budget.',
+      technicalDetails: errStr !== '[object Object]' ? errStr : undefined,
+    };
+  }
+
+  if (
     errStr.includes('connection reset') ||
     errStr.includes('ECONNRESET') ||
     errStr.includes('socket hang up') ||

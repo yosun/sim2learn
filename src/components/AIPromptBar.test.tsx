@@ -7,12 +7,25 @@ import { GeminiService, calculateReadingDurationMs } from '../core/ai/GeminiServ
 import { useAppStore } from '../ui/store';
 import skateboardWorld from '../worlds/skateboard-incline/skateboard.world.json';
 
+function mockValidCommandResponse() {
+  return vi.spyOn(GeminiService, 'processUserPrompt').mockResolvedValueOnce({
+    text: 'Applied the requested comparison aid.',
+    reasoning: 'Installed friction painting on the ramp.',
+    command: {
+      type: 'module.install',
+      moduleId: 'interaction.frictionPainting',
+      moduleVersion: '1.0.0',
+      bindings: { target: 'ramp-1' }
+    }
+  });
+}
+
 describe('AIPromptBar Floating UI Component', () => {
   let runtime: WorldRuntime;
 
   beforeEach(() => {
     runtime = new WorldRuntime(structuredClone(skateboardWorld as any));
-    useAppStore.setState({ activePanel: 'none' });
+    useAppStore.setState({ activePanel: 'none', isAiGenerating: false });
   });
 
   afterEach(() => {
@@ -27,9 +40,10 @@ describe('AIPromptBar Floating UI Component', () => {
     expect(screen.getByTitle('Submit Prompt to Gemini AI')).toBeDefined();
     expect(screen.getByTitle('Toggle Full AI Creator Side Panel')).toBeDefined();
 
-    // Check prompt chips
-    expect(screen.getByText('✨ Paint Friction')).toBeDefined();
-    expect(screen.getByText('🚀 Create Rocket World')).toBeDefined();
+    // Check representative cross-domain benchmark prompts.
+    expect(screen.getByText('🛰️ Orbit without thrust')).toBeDefined();
+    expect(screen.getByText('🎵 Fourier with sound')).toBeDefined();
+    expect(screen.getByText('📈 Rates & inflation')).toBeDefined();
   });
 
   it('disables submit button when input is empty or whitespace', () => {
@@ -48,9 +62,10 @@ describe('AIPromptBar Floating UI Component', () => {
 
   it('submits prompt when chip is clicked and dispatches valid command', async () => {
     const dispatchSpy = vi.spyOn(runtime, 'dispatchCommand');
+    mockValidCommandResponse();
 
     render(<AIPromptBar runtime={runtime} />);
-    const chip = screen.getByText('✨ Paint Friction');
+    const chip = screen.getByText('🛰️ Orbit without thrust');
 
     fireEvent.click(chip);
 
@@ -60,11 +75,37 @@ describe('AIPromptBar Floating UI Component', () => {
     });
   });
 
+  it('shows the current generation stage while a request is in progress', async () => {
+    let resolveRequest: ((response: Awaited<ReturnType<typeof GeminiService.processUserPrompt>>) => void) | undefined;
+    vi.spyOn(GeminiService, 'processUserPrompt').mockImplementation(() => new Promise(resolve => {
+      resolveRequest = resolve;
+    }));
+
+    render(<AIPromptBar runtime={runtime} />);
+    const input = screen.getByPlaceholderText(/Ask AI to modify simulation/i);
+    fireEvent.change(input, { target: { value: 'Create an umbrella.' } });
+    fireEvent.click(screen.getByTitle('Submit Prompt to Gemini AI'));
+
+    const generationStatus = await screen.findByTestId('ai-generation-status');
+    expect(generationStatus.textContent).toContain('Preparing your request.');
+
+    resolveRequest?.({ text: 'No executable world was produced.' });
+    await waitFor(() => expect(screen.queryByTestId('ai-generation-status')).toBeNull());
+  });
+
   it('handles world replacement when prompt produces a new canonical world document', async () => {
     const onWorldReplaceMock = vi.fn();
+    vi.spyOn(GeminiService, 'processUserPrompt').mockResolvedValueOnce({
+      text: 'Created a causal orbital investigation.',
+      newWorldDocument: {
+        ...structuredClone(skateboardWorld as any),
+        id: 'world.rocketLaunch',
+        name: 'Orbital Investigation'
+      }
+    });
 
     render(<AIPromptBar runtime={runtime} onWorldReplace={onWorldReplaceMock} />);
-    const rocketChip = screen.getByText('🚀 Create Rocket World');
+    const rocketChip = screen.getByText('🛰️ Orbit without thrust');
 
     fireEvent.click(rocketChip);
 
@@ -134,8 +175,9 @@ describe('AIPromptBar Floating UI Component', () => {
   });
 
   it('dismisses toast notification when close button is clicked', async () => {
+    mockValidCommandResponse();
     render(<AIPromptBar runtime={runtime} />);
-    const chip = screen.getByText('✨ Paint Friction');
+    const chip = screen.getByText('🛰️ Orbit without thrust');
 
     fireEvent.click(chip);
 
@@ -156,8 +198,9 @@ describe('AIPromptBar Floating UI Component', () => {
   });
 
   it('allows pinning and unpinning toast notification', async () => {
+    mockValidCommandResponse();
     render(<AIPromptBar runtime={runtime} />);
-    const chip = screen.getByText('✨ Paint Friction');
+    const chip = screen.getByText('🛰️ Orbit without thrust');
 
     fireEvent.click(chip);
 
@@ -174,9 +217,10 @@ describe('AIPromptBar Floating UI Component', () => {
 
   it('syncs user prompts and model responses to shared Zustand chatMessages store', async () => {
     useAppStore.setState({ chatMessages: [] });
+    mockValidCommandResponse();
 
     render(<AIPromptBar runtime={runtime} />);
-    const chip = screen.getByText('✨ Paint Friction');
+    const chip = screen.getByText('🛰️ Orbit without thrust');
 
     fireEvent.click(chip);
 
@@ -184,7 +228,7 @@ describe('AIPromptBar Floating UI Component', () => {
       const messages = useAppStore.getState().chatMessages;
       expect(messages.length).toBeGreaterThanOrEqual(2);
       expect(messages[0].role).toBe('user');
-      expect(messages[0].content).toContain('paint surface friction');
+      expect(messages[0].content).toContain('orbiting satellite');
       expect(messages[1].role).toBe('model');
     });
   });

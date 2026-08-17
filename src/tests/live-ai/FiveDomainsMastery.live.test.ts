@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterAll, describe, expect, it } from 'vitest';
-import { ALL_CURRICULUM_FIXTURES, CurriculumRegistry } from '../../core/mastery/curriculum';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ALL_CURRICULUM_FIXTURES } from '../../core/mastery/curriculum';
 import {
   createMasterySession,
   markExperimentGenerated,
@@ -12,7 +12,6 @@ import {
   submitTransferAnswer
 } from '../../core/mastery/firstLoop';
 import {
-  buildActiveExperimentContext,
   generateExplanatoryWorld,
   requestExplorationFollowUpStructured
 } from '../../core/mastery/explanatoryGeneration';
@@ -22,14 +21,17 @@ import {
   sampleTelemetry,
   TelemetryWindow
 } from '../../core/mastery/evidence';
-import { replaceWorld, WorldRuntime } from '../../core/runtime/WorldRuntime';
-import { assertLiveModelWasUsed, requireLiveAiApiKey, runLiveAiCheck } from './liveAiHarness';
+import { replaceWorld } from '../../core/runtime/WorldRuntime';
+import { runLiveAiCheck, startLiveAiBackend } from './liveAiHarness';
 
-const apiKey = requireLiveAiApiKey();
-(globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY = apiKey;
+let stopBackend: (() => Promise<void>) | undefined;
 
-afterAll(() => {
-  delete (globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY;
+beforeAll(async () => {
+  stopBackend = await startLiveAiBackend();
+});
+
+afterAll(async () => {
+  await stopBackend?.();
 });
 
 describe('Live 5-Domain GRE Physics Mastery Loop Verification', () => {
@@ -54,7 +56,7 @@ describe('Live 5-Domain GRE Physics Mastery Loop Verification', () => {
       }, undefined, curriculum);
       expect(session.explanationContext).toBeDefined();
 
-      // 4. Generate Explanatory World (exercises GenerativePipeline with gemini-3.7-flash)
+      // 4. Generate Explanatory World (exercises GenerativePipeline with gemini-3.6-flash)
       const generated = await generateExplanatoryWorld(session.explanationContext!);
       expect(generated.document).toBeDefined();
       expect(generated.experiment).toBeDefined();
@@ -74,8 +76,6 @@ describe('Live 5-Domain GRE Physics Mastery Loop Verification', () => {
 
       // 6. Test conversational parameter change on domain variable
       const initialPositions = captureExperimentStart(runtime);
-      const activeContext = buildActiveExperimentContext(session.experiment, runtime.document);
-
       // Conversational follow-up prompt tailored to domain
       const promptMap: Record<string, string> = {
         'curriculum.gre.pendulum-period.01': 'Make the bob 5 times heavier.',
@@ -99,16 +99,16 @@ describe('Live 5-Domain GRE Physics Mastery Loop Verification', () => {
         })
       );
 
-      expect(followUpResult.intent).toBeDefined();
+      expect(followUpResult.classification.intent).toBeDefined();
       expect(followUpResult.classification.confidence).toBeGreaterThan(0.7);
 
       // Apply follow-up to session
       session = recordExplorationFollowUp(session, {
         prompt: learnerPrompt,
         outcome: 'parameter-mutated',
-        responseText: followUpResult.responseText,
-        intent: followUpResult.intent
-      }, followUpResult.replacementExperiment);
+        responseText: followUpResult.modification?.responseText || 'Parameter updated.',
+        intent: followUpResult.classification.intent
+      }, followUpResult.modification?.replacementExperiment);
 
       // 7. Run simulation & capture windowed telemetry
       session = markExperimentRun(session);
@@ -125,6 +125,24 @@ describe('Live 5-Domain GRE Physics Mastery Loop Verification', () => {
       // 8. Capture measured runtime evidence
       const evidence = captureExperimentEvidence(runtime, initialPositions, telemetry, session.experiment);
       expect(evidence.observations.length).toBeGreaterThan(0);
+
+      console.log(`\n============================================================`);
+      console.log(`DOMAIN EMPIRICAL VERIFICATION: [${curriculum.title}]`);
+      console.log(`Learning Goal: ${curriculum.learningObjective}`);
+      console.log(`Experiment Strategy: ${generated.experiment.strategy}`);
+      console.log(`Independent Variable: ${generated.experiment.independentVariable}`);
+      console.log(`Dependent Variable: ${generated.experiment.dependentVariable}`);
+      console.log(`Follow-up Learner Prompt: "${learnerPrompt}"`);
+      console.log(`Model Intent Classification: ${followUpResult.classification.intent?.type} (${followUpResult.classification.intent?.target ?? 'n/a'})`);
+      console.log(`Observed Evidence Findings:`);
+      for (const obs of evidence.observations) {
+        console.log(`  - ${obs}`);
+      }
+      if (evidence.windowedMeasurements) {
+        console.log(`Windowed Dynamic Telemetry:`, JSON.stringify(evidence.windowedMeasurements, null, 2));
+      }
+      console.log(`============================================================\n`);
+
       session = markExperimentObserved(session, evidence);
       expect(session.stage).toBe('transfer');
 

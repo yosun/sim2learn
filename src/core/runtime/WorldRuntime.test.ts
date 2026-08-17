@@ -277,6 +277,27 @@ describe('WorldRuntime R2 Self-Healing Engine', () => {
     expect(runtime.observables.get("skateboard-1.velocity")).toEqual([2, 0, 0]);
   });
 
+  it('rejects numerical corruption during the silent pre-commit stability probe', () => {
+    const runtime = new WorldRuntime(doc);
+    runtime.setPhysicsAdapter(adapter);
+    adapter.corruptedPropertyOnNextStep = { entityId: 'skateboard-1', prop: 'position', value: [NaN, 0, 0] };
+
+    expect(runtime.probeNumericalStability(5)).toEqual({
+      valid: false,
+      errors: [expect.stringContaining("step 1 for entity 'skateboard-1': Invalid position")]
+    });
+    expect(runtime.consecutiveRollbacks).toBe(0);
+    expect(runtime.isSafeguardTripped).toBe(false);
+  });
+
+  it('accepts a finite candidate during the silent pre-commit stability probe', () => {
+    const runtime = new WorldRuntime(doc);
+    runtime.setPhysicsAdapter(adapter);
+
+    expect(runtime.probeNumericalStability(5)).toEqual({ valid: true, errors: [] });
+    expect(runtime.consecutiveRollbacks).toBe(0);
+  });
+
   it('detects Infinity position after step and restores previous valid state', () => {
     const runtime = new WorldRuntime(doc);
     runtime.setPhysicsAdapter(adapter);
@@ -420,4 +441,3 @@ describe('WorldRuntime R2 Self-Healing Engine', () => {
     expect(runtime.document.installedModules?.length).toBe(0);
   });
 });
-

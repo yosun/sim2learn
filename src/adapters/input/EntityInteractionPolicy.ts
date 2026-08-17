@@ -12,7 +12,8 @@ const PEDAGOGICAL_CAPABILITIES = new Set([
   'chemistry.ljParticle',
   'quantum.wavePacket',
   'relativity.frame',
-  'logic.rules'
+  'logic.rules',
+  'simulation.causalModel'
 ]);
 
 /**

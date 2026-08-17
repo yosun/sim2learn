@@ -176,7 +176,7 @@ export class WorldBuilder {
         experimentStrategy: plan.experimentDesign?.strategy,
         experimentDesign: plan.experimentDesign,
         articulatedAssemblies,
-        ...(plan.initialConditions.perturbationAngleRad !== undefined
+        ...(plan.initialConditions?.perturbationAngleRad !== undefined
           ? { perturbationAngleRad: plan.initialConditions.perturbationAngleRad }
           : {})
       },

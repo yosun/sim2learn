@@ -1,70 +1,87 @@
 // @vitest-environment jsdom
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GeminiService } from '../../core/ai/GeminiService';
 import { replaceWorld } from '../../core/runtime/WorldRuntime';
 import skateboardWorld from '../../worlds/skateboard-incline/skateboard.world.json';
-import { assertLiveModelWasUsed, requireLiveAiApiKey, runLiveAiCheck } from './liveAiHarness';
+import { assertLiveModelWasUsed, runLiveAiCheck, startLiveAiBackend } from './liveAiHarness';
 
-const apiKey = requireLiveAiApiKey();
-(globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY = apiKey;
+let stopBackend: (() => Promise<void>) | undefined;
 
-afterAll(() => {
-  delete (globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY;
+const benchmarks = [
+  'Why does an orbiting satellite not need continuous thrust?',
+  "Why doesn't an electron simply fall into the nucleus?",
+  'Make Fourier transforms intuitive using sound.',
+  'Show me how camouflage can emerge through natural selection.',
+  'Help me understand how interest rates can affect inflation.',
+  'Why can resonance destroy a bridge?'
+] as const;
+
+const fingerprints = new Set<string>();
+
+beforeAll(async () => {
+  stopBackend = await startLiveAiBackend();
 });
 
-describe('Live Gemini product loop across representative prompts', () => {
-  const prompts = [
-    {
-      name: 'Known good case',
-      prompt: 'Why can I jump higher on a tiny planet?',
-      expectedEntities: ['planet-surface', 'jumper-1'],
-      expectedVarName: 'Surface Gravity'
-    },
-    {
-      name: 'Underwater astronauts',
-      prompt: 'astronauts under the water',
-      expectedEntities: ['fluid-medium', 'astronaut-1', 'seabed'],
-      expectedVarName: 'Astronaut Mass / Ballast'
-    },
-    {
-      name: 'Heavy on big planet',
-      prompt: 'why do i feel heavier on a big planet?',
-      expectedEntities: ['planet-surface', 'weighing-scale', 'astronaut-1'],
-      expectedVarName: 'Planetary Surface Gravity'
-    },
-    {
-      name: 'Standing waves jump rope',
-      prompt: 'standing waves using jump ropes',
-      expectedEntities: ['ground-floor', 'driver-handle', 'anchor-handle', 'rope-node-1', 'rope-node-2', 'rope-node-3'],
-      expectedVarName: 'Rope Tension (Stiffness)'
-    }
-  ];
-
-  for (const item of prompts) {
-    it(`executes Prompt → World → Runtime for ${item.name}`, () => runLiveAiCheck(item.name, async () => {
+afterAll(async () => {
+  await stopBackend?.();
+  expect(fingerprints.size, 'Benchmark worlds collapsed into repeated/canned structures').toBeGreaterThanOrEqual(5);
+});
+describe('Live Gemini domain-general learning-world benchmarks', () => {
+  for (const prompt of benchmarks) {
+    it(`designs, compiles, and executes: ${prompt}`, () => runLiveAiCheck(prompt, async () => {
       const initialLoad = await replaceWorld(skateboardWorld);
       expect(initialLoad.success).toBe(true);
 
-      const history = [{ role: 'user' as const, content: item.prompt }];
-      const response = await GeminiService.processUserPrompt(history, initialLoad.runtime!.document, 'gemini-3.7-flash');
+      const response = await GeminiService.processUserPrompt(
+        [{ role: 'user', content: prompt }],
+        initialLoad.runtime!.document,
+        'gemini-3.6-flash'
+      );
       assertLiveModelWasUsed(response);
 
+      expect(response.worldIntent).toBeDefined();
+      expect(response.worldIntent?.learningGoal.length).toBeGreaterThan(12);
+      expect(response.worldIntent?.manipulables.length).toBeGreaterThan(0);
+      expect(response.worldIntent?.observables.length).toBeGreaterThan(0);
+      expect(response.worldIntent?.misconceptionTests.length).toBeGreaterThan(0);
       expect(response.newWorldDocument).toBeDefined();
+      expect(response.intelligenceTrace?.fallbackUsed).toBe(false);
+      expect(response.intelligenceTrace?.finalStatus).toBe('success');
+
       const loadResult = await replaceWorld(response.newWorldDocument!);
-      expect(loadResult.success).toBe(true);
+      expect(loadResult.success, loadResult.errors?.join(' · ')).toBe(true);
       const runtime = loadResult.runtime!;
+      expect(runtime.validateProjectionParity()).toEqual({ valid: true, errors: [] });
 
-      const entityIds = Object.keys(runtime.document.entities);
-      for (const expectedId of item.expectedEntities) expect(entityIds).toContain(expectedId);
+      const entities = Object.values(runtime.document.entities);
+      const capabilityTypes = entities.flatMap(entity => entity.capabilities.map(capability => capability.type));
+      const hasExecutableManipulation = entities.some(entity =>
+        (entity.affordances?.length ?? 0) > 0
+        || entity.capabilities.some(capability =>
+          (capability.type === 'simulation.causalModel' && capability.parameters.length > 0)
+          || capability.type === 'logic.rules'
+          || capability.type === 'physics.thruster'
+        )
+      );
+      expect(hasExecutableManipulation, 'Intent declared a manipulation but compilation provided no typed control').toBe(true);
 
-      const variables = runtime.document.metadata?.manipulableVariables;
-      expect(Array.isArray(variables)).toBe(true);
-      expect((variables as Array<{ name?: string }>).some(variable => variable.name === item.expectedVarName)).toBe(true);
-
-      runtime.start();
-      for (let tick = 0; tick < 60; tick++) runtime.physics?.step(1 / 60);
+      for (let tick = 0; tick < 120; tick++) runtime.step(1 / 60);
       expect(runtime.validateProjectionParity().valid).toBe(true);
-      runtime.stop();
-    }));
+
+      const causalRelationships = entities.flatMap(entity => entity.capabilities.flatMap(capability =>
+        capability.type === 'simulation.causalModel'
+          ? capability.relationships.map(relationship => relationship.type)
+          : []
+      ));
+      fingerprints.add(JSON.stringify({
+        primaryMode: response.worldIntent?.representation.primaryMode,
+        capabilityTypes: [...new Set(capabilityTypes)].sort(),
+        causalRelationships: [...new Set(causalRelationships)].sort(),
+        entityRoles: entities.map(entity => entity.name.toLowerCase()).sort()
+      }));
+
+      runtime.physics?.dispose();
+      initialLoad.runtime?.physics?.dispose();
+    }, 120_000));
   }
 });

@@ -1,5 +1,11 @@
 import { CanonicalWorldDocument, Capability } from '../document/schema';
 import { WorldCommand } from '../commands/schema';
+import type {
+  ExperimentClosure,
+  LearningWorldIntent,
+  UnsupportedCapability,
+  WorldIntelligenceTrace
+} from './intelligenceSchemas';
 
 /**
  * Provenance trace links generated runtime constructs back to conceptual intent.
@@ -244,6 +250,10 @@ export interface GenerativeWorldResult {
   semanticDecomposition?: SemanticDecomposition;
   explanatoryNeed?: ExplanatoryNeed;
   experimentDesign?: ExperimentDesign;
+  worldIntent?: LearningWorldIntent;
+  experimentClosure?: ExperimentClosure;
+  intelligenceTrace?: WorldIntelligenceTrace;
+  unsupportedCapabilities?: UnsupportedCapability[];
 }
 
 // ─── Semantic Decomposition Types ────────────────────────────────

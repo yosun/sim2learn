@@ -11,7 +11,7 @@ type RawModelObject = z.infer<typeof RawModelObjectSchema>;
 export const ModelIntentNormalizationContextSchema = z.object({
   learnerPrompt: z.string().trim().min(1).optional(),
   activeContext: ActiveExperimentContextSchema.optional(),
-  model: z.string().min(1).default('gemini-3.7-flash'),
+  model: z.string().min(1).default('gemini-3.6-flash'),
   modelReasoning: z.string().min(1).optional()
 });
 

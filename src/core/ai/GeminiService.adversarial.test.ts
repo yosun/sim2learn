@@ -181,7 +181,7 @@ describe('GeminiService Adversarial & Edge-Case Stress Testing', () => {
       expect(CanonicalWorldDocumentSchema.safeParse(res.newWorldDocument).success).toBe(true);
     });
 
-    it('handles invalid JSON in world_command block gracefully', async () => {
+    it('does not execute invalid JSON from an obsolete text-block response', async () => {
       const malformedCmdText = `Command details:\n\`\`\`json world_command\n{ type: "entity.create", invalidSyntax: true, }\n\`\`\``;
 
       vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
@@ -197,7 +197,8 @@ describe('GeminiService Adversarial & Edge-Case Stress Testing', () => {
       );
 
       expect(res.command).toBeUndefined();
-      expect(res.text).toBe(malformedCmdText);
+      expect(res.text).not.toContain('invalidSyntax');
+      expect(res.usedFallback).toBe(true);
     });
 
     it('rejects API command JSON that violates Zod schema (e.g. invalid command type)', async () => {
@@ -280,7 +281,7 @@ describe('GeminiService Adversarial & Edge-Case Stress Testing', () => {
       expect(res.newWorldDocument).toBeUndefined();
     });
 
-    it('safely parses API response with embedded script tags in entity fields', async () => {
+    it('does not admit script-bearing entities from an obsolete text-block response', async () => {
       (globalThis as any).GEMINI_API_KEY = 'test-api-key-123';
 
       const xssEntityCmd = {
@@ -310,7 +311,7 @@ describe('GeminiService Adversarial & Edge-Case Stress Testing', () => {
       expect(res.command).toBeDefined();
       expect(res.command?.type).toBe('entity.create');
       if (res.command && res.command.type === 'entity.create') {
-        expect(res.command.entity.name).toBe('<script>alert("injected")</script>');
+        expect(res.command.entity.name).not.toContain('<script>');
       }
     });
 

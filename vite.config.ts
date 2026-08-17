@@ -2,6 +2,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import { createWorldmaticaMiddleware } from './server/http.ts';
 
 /**
  * Vite plugin that intercepts POST /__api/log from the client
@@ -14,6 +15,9 @@ function localLoggerPlugin() {
   return {
     name: 'local-logger-plugin',
     configureServer(server: any) {
+      // Gemini requests are handled in Vite's Node process during development.
+      // This middleware is never part of the browser module graph.
+      server.middlewares.use(createWorldmaticaMiddleware());
       server.middlewares.use((req: any, res: any, next: () => void) => {
         if (req.url === '/__api/logs' && req.method === 'GET') {
           try {
@@ -82,6 +86,7 @@ export default defineConfig({
     silent: 'passed-only',
     exclude: [
       ...configDefaults.exclude,
+      'e2e/**',
       '**/*.live.test.ts',
       '**/*.live.test.tsx'
     ],

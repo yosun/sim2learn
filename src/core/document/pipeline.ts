@@ -31,6 +31,31 @@ export function migrateWorldDocument(raw: RawWorldDocument): unknown {
     if (clone.regimeConfig && clone.regimeConfig.type === "chemistry.molecular") {
       clone.regimeConfig.type = "chemistry.molecular_dynamics";
     }
+    // Normalize entity capabilities shape types if needed
+    if (clone.entities && typeof clone.entities === 'object') {
+      for (const entity of Object.values(clone.entities) as any[]) {
+        if (entity && Array.isArray(entity.capabilities)) {
+          for (const cap of entity.capabilities) {
+            if (cap && cap.type === 'visual.mesh' && cap.shape && typeof cap.shape === 'object') {
+              const st = String(cap.shape.type || '').toLowerCase();
+              if (['sphere', 'circle', 'dot', 'particle', 'ball'].includes(st)) {
+                cap.shape.type = 'sphere';
+              } else if (['cylinder', 'rod', 'stick', 'capsule', 'cone'].includes(st)) {
+                cap.shape.type = 'cylinder';
+              } else if (!['box', 'sphere', 'cylinder'].includes(cap.shape.type)) {
+                cap.shape.type = 'box';
+              }
+            }
+            if (cap && cap.type === 'physics.collider' && cap.shape && typeof cap.shape === 'object') {
+              const st = String(cap.shape.type || '').toLowerCase();
+              if (!['box', 'sphere', 'cylinder', 'capsule', 'cone', 'plane', 'compound'].includes(st)) {
+                cap.shape.type = 'box';
+              }
+            }
+          }
+        }
+      }
+    }
     return clone;
   }
   return raw;
@@ -119,6 +144,53 @@ export function validateSemanticCompatibility(doc: ValidatedWorldDocument): void
         throw new Error(`Semantic Error: Entity '${entity.id}' has duplicate capability ID '${cap.id}'`);
       }
       capIds.add(cap.id);
+    }
+
+    const causalModels = entity.capabilities.filter(capability => capability.type === 'simulation.causalModel');
+    for (const model of causalModels) {
+      const parameterIds = new Set(model.parameters.map(parameter => parameter.id));
+      const stateIds = new Set(model.states.map(state => state.id));
+      if (parameterIds.size !== model.parameters.length || stateIds.size !== model.states.length) {
+        throw new Error(`Semantic Error: Entity '${entity.id}' causal model '${model.id}' has duplicate parameter or state IDs`);
+      }
+      const readableIds = new Set([...parameterIds, ...stateIds]);
+      for (const relationship of model.relationships) {
+        if (!stateIds.has(relationship.outputStateId)) {
+          throw new Error(`Semantic Error: Causal relationship '${relationship.id}' writes unknown state '${relationship.outputStateId}'`);
+        }
+        const inputIds = relationship.type === 'linear' || relationship.type === 'inverse-square' || relationship.type === 'first-order-response'
+          ? [relationship.inputId]
+          : relationship.type === 'selection'
+            ? [relationship.environmentInputId]
+            : relationship.type === 'harmonic-sum'
+              ? [relationship.frequencyInputId]
+              : relationship.environmentInputId
+                ? [relationship.environmentInputId]
+                : [];
+        for (const inputId of inputIds) {
+          if (!readableIds.has(inputId)) {
+            throw new Error(`Semantic Error: Causal relationship '${relationship.id}' reads unknown value '${inputId}'`);
+          }
+        }
+      }
+    }
+
+    const graphCapabilities = entity.capabilities.filter(capability => capability.type === 'visual.graph');
+    for (const graph of graphCapabilities) {
+      const stateIds = new Set(causalModels.flatMap(model => model.states.map(state => state.id)));
+      for (const series of graph.series) {
+        if (!stateIds.has(series.stateId)) {
+          throw new Error(`Semantic Error: Graph '${graph.id}' references unknown causal state '${series.stateId}'`);
+        }
+      }
+    }
+
+    const audioCapabilities = entity.capabilities.filter(capability => capability.type === 'audio.oscillatorBank');
+    for (const audio of audioCapabilities) {
+      const parameterIds = new Set(causalModels.flatMap(model => model.parameters.map(parameter => parameter.id)));
+      if (!parameterIds.has(audio.frequencyParameterId)) {
+        throw new Error(`Semantic Error: Audio bank '${audio.id}' references unknown frequency parameter '${audio.frequencyParameterId}'`);
+      }
     }
   }
 }

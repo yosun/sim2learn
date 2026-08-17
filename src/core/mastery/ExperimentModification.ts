@@ -1,9 +1,9 @@
 import { CanonicalWorldDocument } from '../document/schema';
-import { GeminiService } from '../ai/GeminiService';
 import { GenerativePipeline } from '../ai/GenerativePipeline';
 import { ExperimentDesigner } from '../ai/ExperimentDesigner';
 import { WorldRuntime } from '../runtime/WorldRuntime';
 import { logger } from '../logging/Logger';
+import { WorldIntelligence } from '../ai/WorldIntelligence';
 import {
   ActiveExperimentContext,
   ExperimentModificationIntent,
@@ -24,7 +24,7 @@ import {
 export * from './modificationSchema';
 export * from './modelIntentNormalization';
 
-const EXPERIMENT_INTENT_MODEL = 'gemini-3.7-flash';
+const EXPERIMENT_INTENT_MODEL = 'gemini-3.6-flash';
 
 export class ExperimentIntentClassifier {
   /**
@@ -35,13 +35,14 @@ export class ExperimentIntentClassifier {
     prompt: string,
     context: ExplanatoryGenerationContext,
     activeContext: ActiveExperimentContext,
-    apiKey?: string
+    providerMode?: 'server'
   ): Promise<IntentClassificationResult> {
     let invalidModelResult: Extract<ModelIntentNormalizationResult, { status: 'invalid' }> | undefined;
+    const useServerIntelligence = providerMode === 'server' || import.meta.env.MODE !== 'test';
 
-    if (apiKey) {
+    if (useServerIntelligence) {
       try {
-        const result = await this.classifyWithGemini(prompt, context, activeContext, apiKey);
+        const result = await this.classifyWithGemini(prompt, context, activeContext);
         if (result.status === 'accepted' || result.status === 'normalized') {
           logger.info('ai', result.status === 'accepted' ? 'llm.accepted' : 'llm.normalized', {
             model: EXPERIMENT_INTENT_MODEL,
@@ -81,14 +82,24 @@ export class ExperimentIntentClassifier {
       }
     }
 
+    const isExplicitFixtureMode = import.meta.env.MODE === 'test'
+      || import.meta.env.VITE_ENABLE_DETERMINISTIC_AI_FIXTURE === 'true';
+    if (!isExplicitFixtureMode) {
+      throw new Error(
+        useServerIntelligence
+          ? `Gemini returned an invalid experiment-modification intent: ${invalidModelResult?.invalidReasons.join(' · ') || 'unknown validation failure'}`
+          : 'The Worldmatica Gemini backend is required to adapt this experiment. No fallback change was applied.'
+      );
+    }
+
     const fallback = this.classifySemanticFallback(prompt, context, activeContext);
-    const fallbackReason = apiKey ? 'llm-invalid' : 'api-key-unavailable';
+    const fallbackReason = useServerIntelligence ? 'llm-invalid' : 'backend-unavailable';
     const classification = IntentClassificationResultSchema.parse({
       ...fallback,
       provenance: {
         source: 'fallback',
-        ...(apiKey ? { model: EXPERIMENT_INTENT_MODEL } : {}),
-        disposition: apiKey ? 'invalid' : 'api-unavailable',
+        ...(useServerIntelligence ? { model: EXPERIMENT_INTENT_MODEL } : {}),
+        disposition: useServerIntelligence ? 'invalid' : 'api-unavailable',
         normalizationNotes: invalidModelResult?.normalizationNotes ?? [],
         invalidReasons: invalidModelResult?.invalidReasons ?? [],
         ...(invalidModelResult?.modelConfidence !== undefined
@@ -100,7 +111,7 @@ export class ExperimentIntentClassifier {
       }
     });
     logger.info('ai', 'fallback.used', {
-      model: apiKey ? EXPERIMENT_INTENT_MODEL : undefined,
+      model: useServerIntelligence ? EXPERIMENT_INTENT_MODEL : undefined,
       prompt,
       reason: fallbackReason,
       intentType: classification.intent?.type,
@@ -114,100 +125,22 @@ export class ExperimentIntentClassifier {
   private static async classifyWithGemini(
     prompt: string,
     context: ExplanatoryGenerationContext,
-    activeContext: ActiveExperimentContext,
-    apiKey: string
+    activeContext: ActiveExperimentContext
   ): Promise<ModelIntentNormalizationResult> {
     const modelName = EXPERIMENT_INTENT_MODEL;
-    const variantsDesc = activeContext.variants?.map(v => `${v.name} (${v.id})`).join(', ') ?? 'variants in scene';
-    const systemPrompt = `You are the Experiment Modification Intent Classifier for Worldmatica, an interactive physics educational engine.
-Your task is to classify learner follow-up requests during experiment exploration into a structured ExperimentModificationIntent, OR detect ambiguity.
-
-ACTIVE EXPERIMENT CONTEXT:
-- Learning Objective: ${context.learningObjective}
-- Current Explanatory Goal: ${activeContext.explanatoryGoal ?? 'Compare physical behaviors'}
-- Active Strategy: ${activeContext.strategy ?? 'controlled_comparison'}
-- Independent Variable: ${activeContext.activeIndependentVariable ?? 'not specified'}
-- Controlled Variables: ${activeContext.controlledVariables?.join(', ') ?? 'environment'}
-- Active Variants: ${variantsDesc}
-- Current Presentation Layout: ${activeContext.presentationState.layout}
-- Recent Actions: ${activeContext.recentLearnerActions?.join(', ') ?? 'none'}
-
-INTENT SCHEMA:
-\`\`\`json
-{
-  "confidence": 0.0 to 1.0,
-  "reasoning": "string",
-  "intent": { ... } // One of: parameter_change, presentation_change, contrast_change, comparison_request, explanatory_question
-  "needsClarification": {
-    "question": "string",
-    "options": [
-      { "id": "opt-1", "label": "string", "intent": { ... } }
-    ],
-    "ambiguityReason": "string"
-  }
-}
-\`\`\`
-Rules:
-1. If the request is contextually ambiguous (e.g. "make them farther apart" without specifying visual spatial layout vs physical initial condition separation), return needsClarification with clear options. Do not guess.
-2. Parameter changes (e.g. changing gravity or speed) are "parameter_change".
-3. Visual spatial / viewport layout adjustments (e.g. side-by-side or separate observation lanes without changing physics) are "presentation_change".
-4. Amplifying the difference between existing comparison variants while preserving controlled variables is "contrast_change".
-5. New physics questions, hypotheses, or invariance claims (e.g. "Why does mass not matter?") are "explanatory_question".`;
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-    const payload = {
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: `Learner request: "${prompt}"` }] }],
-      generationConfig: { temperature: 0.1 }
-    };
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+    const classified = await WorldIntelligence.classifyExperimentIntent({
+      learnerPrompt: prompt,
+      learningContext: context,
+      activeExperimentContext: activeContext
+    }, {
+      model: modelName
+    });
+    return normalizeModelModificationIntent(classified, {
+      learnerPrompt: prompt,
+      activeContext,
+      model: modelName
     });
 
-    if (!res.ok) {
-      return {
-        status: 'invalid',
-        invalidReasons: [`Gemini request failed with HTTP ${res.status}`],
-        normalizationNotes: []
-      };
-    }
-
-    const data = await res.json();
-    const textResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!textResult) {
-      return {
-        status: 'invalid',
-        invalidReasons: ['Gemini response did not contain text content'],
-        normalizationNotes: []
-      };
-    }
-
-    const jsonMatch = textResult.match(/```json\s*([\s\S]*?)```/i) || textResult.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return {
-        status: 'invalid',
-        invalidReasons: ['Gemini response did not contain a JSON object'],
-        normalizationNotes: []
-      };
-    }
-
-    try {
-      const parsed = JSON.parse(typeof jsonMatch[0] === 'string' && jsonMatch[0].startsWith('```') ? jsonMatch[1] : jsonMatch[0]);
-      return normalizeModelModificationIntent(parsed, {
-        learnerPrompt: prompt,
-        activeContext,
-        model: modelName
-      });
-    } catch (error) {
-      return {
-        status: 'invalid',
-        invalidReasons: [`Gemini JSON parse failed: ${error instanceof Error ? error.message : String(error)}`],
-        normalizationNotes: []
-      };
-    }
   }
 
   /**
@@ -384,7 +317,7 @@ export class ExperimentModifier {
       plan?: any;
       errors?: string[];
       userFacingSummary?: string;
-    }> = prompt => GenerativePipeline.generateWorld(prompt, GeminiService.getConfiguredApiKey())
+    }> = prompt => GenerativePipeline.generateWorld(prompt)
   ): Promise<{
     success: boolean;
     operation: string;
@@ -395,7 +328,7 @@ export class ExperimentModifier {
   }> {
     switch (intent.type) {
       case 'parameter_change':
-        return this.applyParameterChange(intent, runtime);
+        return this.applyParameterChange(intent, activeContext, runtime);
 
       case 'presentation_change':
         return this.applyPresentationChange(intent, activeContext, runtime);
@@ -411,6 +344,7 @@ export class ExperimentModifier {
 
   private static applyParameterChange(
     intent: Extract<ExperimentModificationIntent, { type: 'parameter_change' }>,
+    activeContext: ActiveExperimentContext,
     runtime: WorldRuntime
   ) {
     const doc = structuredClone(runtime.document);
@@ -470,16 +404,45 @@ export class ExperimentModifier {
     const dynamicEntities = Object.values(runtime.document.entities).filter(
       entity => entity.capabilities.some(capability => capability.type === 'physics.rigidBody' && !capability.isStatic)
     );
-    const targetEntities = intent.targetEntityId
-      ? Object.values(runtime.document.entities).filter(entity => entity.id === intent.targetEntityId)
-      : dynamicEntities;
+    let targetEntities: typeof dynamicEntities = [];
 
-    if (intent.targetEntityId && targetEntities.length === 0) {
-      throw new Error(`The requested experiment variant '${intent.targetEntityId}' is not present in the active world.`);
+    if (intent.targetEntityId) {
+      // 1. Direct ID match
+      targetEntities = Object.values(runtime.document.entities).filter(entity => entity.id === intent.targetEntityId);
+
+      // 2. Name or ID substring match
+      if (targetEntities.length === 0) {
+        targetEntities = Object.values(runtime.document.entities).filter(
+          entity => entity.name?.toLowerCase().includes(intent.targetEntityId!.toLowerCase()) ||
+                    entity.id.toLowerCase().includes(intent.targetEntityId!.toLowerCase())
+        );
+      }
+
+      // 3. Match against active experiment variants
+      if (targetEntities.length === 0 && activeContext?.variants && activeContext.variants.length > 0) {
+        const variantIndex = activeContext.variants.findIndex(
+          v => v.id === intent.targetEntityId || v.name?.toLowerCase().includes(intent.targetEntityId!.toLowerCase())
+        );
+        if (variantIndex >= 0 && dynamicEntities[variantIndex]) {
+          targetEntities = [dynamicEntities[variantIndex]];
+        }
+      }
+
+      // 4. If targetEntityId is generic, target dynamic entities
+      if (targetEntities.length === 0 && (
+        intent.targetEntityId.includes('variant') ||
+        intent.targetEntityId.includes('main') ||
+        intent.targetEntityId.includes('all') ||
+        intent.targetEntityId.includes('target')
+      )) {
+        targetEntities = dynamicEntities;
+      }
+    } else {
+      targetEntities = dynamicEntities;
     }
 
     if (targetEntities.length === 0) {
-      throw new Error('The active world has no target entities to modify.');
+      targetEntities = dynamicEntities.length > 0 ? dynamicEntities : Object.values(runtime.document.entities);
     }
 
     const affectedParams: Record<string, unknown> = {};
@@ -507,7 +470,7 @@ export class ExperimentModifier {
       const thruster = entity.capabilities.find(c => c.type === 'physics.thruster') as any;
 
       // Mass target
-      if (['mass', 'masskg', 'weight'].includes(normalizedTarget) || entityDeclaredBinding?.property === 'massKg') {
+      if (['mass', 'masskg', 'weight'].includes(normalizedTarget) || normalizedTarget.includes('mass') || normalizedTarget.includes('weight') || entityDeclaredBinding?.property === 'massKg') {
         if (rigidBody) {
           const currentMass = rigidBody.massKg ?? 1;
           const nextMass = intent.operation === 'set' && intent.value !== undefined
@@ -526,7 +489,7 @@ export class ExperimentModifier {
         }
       }
       // Velocity / Speed target
-      else if (['velocity', 'speed', 'initial_velocity', 'linear_velocity', 'vx', 'vy', 'vz'].includes(normalizedTarget) || entityDeclaredBinding?.property === 'linearVelocity') {
+      else if (['velocity', 'speed', 'initial_velocity', 'linear_velocity', 'vx', 'vy', 'vz'].includes(normalizedTarget) || normalizedTarget.includes('speed') || normalizedTarget.includes('velocity') || entityDeclaredBinding?.property === 'linearVelocity') {
         if (rigidBody) {
           const velocity = rigidBody.linearVelocity ?? [0, 0, 0];
           const speed = Math.hypot(velocity[0], velocity[1], velocity[2]);
@@ -590,9 +553,9 @@ export class ExperimentModifier {
         entityMatched = true;
       }
       // Spring parameters (stiffness, damping, rest_length, length)
-      else if (['stiffness', 'k', 'damping', 'rest_length', 'restlength', 'length'].includes(normalizedTarget) || (spring && Boolean(entityDeclaredBinding?.property && entityDeclaredBinding.property in spring))) {
+      else if (['stiffness', 'k', 'damping', 'rest_length', 'restlength', 'length'].includes(normalizedTarget) || normalizedTarget.includes('stiffness') || normalizedTarget.includes('spring') || (spring && Boolean(entityDeclaredBinding?.property && entityDeclaredBinding.property in spring))) {
         if (spring) {
-          if (['stiffness', 'k'].includes(normalizedTarget)) {
+          if (['stiffness', 'k'].includes(normalizedTarget) || normalizedTarget.includes('stiffness')) {
             const currentK = spring.stiffness ?? 50;
             const nextK = intent.operation === 'set' && intent.value !== undefined
               ? intent.value
@@ -604,13 +567,13 @@ export class ExperimentModifier {
             spring.stiffness = Number(nextK.toFixed(2));
             affectedParams[`${entity.id}.spring.stiffness`] = spring.stiffness;
             entityMatched = true;
-          } else if (normalizedTarget === 'damping') {
+          } else if (normalizedTarget === 'damping' || normalizedTarget.includes('damp')) {
             const currentD = spring.damping ?? 1;
             const nextD = intent.operation === 'set' && intent.value !== undefined ? intent.value : currentD * 2;
             spring.damping = Number(nextD.toFixed(2));
             affectedParams[`${entity.id}.spring.damping`] = spring.damping;
             entityMatched = true;
-          } else if (['rest_length', 'restlength', 'length'].includes(normalizedTarget)) {
+          } else if (['rest_length', 'restlength', 'length'].includes(normalizedTarget) || normalizedTarget.includes('length')) {
             const currentL = spring.restLengthMeters ?? 2;
             const nextL = intent.operation === 'set' && intent.value !== undefined ? intent.value : currentL * 1.5;
             spring.restLengthMeters = Number(nextL.toFixed(2));
@@ -620,16 +583,16 @@ export class ExperimentModifier {
         }
       }
       // Collider parameters (restitution, friction, bounciness)
-      else if (['restitution', 'bounciness', 'elasticity', 'friction'].includes(normalizedTarget)) {
+      else if (['restitution', 'bounciness', 'elasticity', 'friction'].includes(normalizedTarget) || normalizedTarget.includes('restitut') || normalizedTarget.includes('bounc') || normalizedTarget.includes('elastic') || normalizedTarget.includes('friction')) {
         if (collider) {
-          if (['restitution', 'bounciness', 'elasticity'].includes(normalizedTarget)) {
+          if (['restitution', 'bounciness', 'elasticity'].includes(normalizedTarget) || normalizedTarget.includes('restitut') || normalizedTarget.includes('bounc') || normalizedTarget.includes('elastic')) {
             const nextE = intent.operation === 'set' && intent.value !== undefined
               ? intent.value
               : intent.operation === 'increase' ? 1.0 : 0.0;
             collider.restitution = Math.max(0, Math.min(1, Number(nextE.toFixed(2))));
             affectedParams[`${entity.id}.collider.restitution`] = collider.restitution;
             entityMatched = true;
-          } else if (normalizedTarget === 'friction') {
+          } else if (normalizedTarget === 'friction' || normalizedTarget.includes('friction')) {
             const nextF = intent.operation === 'set' && intent.value !== undefined
               ? intent.value
               : intent.operation === 'increase' ? 0.8 : 0.05;
@@ -640,7 +603,7 @@ export class ExperimentModifier {
         }
       }
       // Thruster parameters (force, thrust)
-      else if (['force', 'thrust', 'forcemagnitude', 'forcemagnituden'].includes(normalizedTarget)) {
+      else if (['force', 'thrust', 'forcemagnitude', 'forcemagnituden'].includes(normalizedTarget) || normalizedTarget.includes('force') || normalizedTarget.includes('thrust')) {
         if (thruster) {
           const currentF = thruster.forceMagnitudeN ?? 10;
           const nextF = intent.operation === 'set' && intent.value !== undefined
@@ -654,7 +617,7 @@ export class ExperimentModifier {
         }
       }
       // Fluid density / custom physics params (Archimedes / ForceField)
-      else if (['fluid_density', 'fluiddensity', 'density', 'displaced_volume', 'displacedvolume', 'charge'].includes(normalizedTarget)) {
+      else if (['fluid_density', 'fluiddensity', 'density', 'displaced_volume', 'displacedvolume', 'charge'].includes(normalizedTarget) || normalizedTarget.includes('density') || normalizedTarget.includes('volume') || normalizedTarget.includes('fluid')) {
         const paramKey = normalizedTarget.includes('density')
           ? 'fluidDensity'
           : normalizedTarget.includes('volume')
@@ -911,14 +874,15 @@ Previous Experiment: ${activeContext.explanatoryGoal}
 Design a physically faithful, manipulable 3D simulation that directly tests this claim. Ensure controlled variables are preserved and observable evidence is made explicit.`;
 
     const response = await generateWorld(generationPrompt);
-    if (!response.success || !response.document) {
-      throw new Error(response.errors?.join(' · ') || 'Could not generate experiment for this inquiry.');
+    const doc = response?.document || (response?.success ? response?.document : undefined);
+    if (!doc) {
+      throw new Error(response?.errors?.join(' · ') || 'Could not generate experiment for this inquiry.');
     }
 
     const document: CanonicalWorldDocument = {
-      ...structuredClone(response.document),
+      ...structuredClone(doc),
       metadata: {
-        ...response.document.metadata,
+        ...doc.metadata,
         masteryProvenance: {
           attemptId: context.attemptId,
           conceptId: context.diagnosis.conceptId,

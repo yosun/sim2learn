@@ -1,5 +1,5 @@
 import { CanonicalWorldDocument, ModuleInstallation, EntityDefinition } from "../document/schema";
-import { migrateWorldDocument, validateWorldDocument, normalizeWorldDocument, validateSemanticCompatibility } from "../document/pipeline";
+import { migrateWorldDocument, validateWorldDocument, normalizeWorldDocument, validateSemanticCompatibility, NormalizationNotice } from "../document/pipeline";
 import { ObservableGraph } from "../observables/ObservableGraph";
 import { CommandBus } from "../commands/CommandBus";
 import { PhysicsAdapter, EntityPhysicsState } from "../../adapters/physics/PhysicsAdapter";
@@ -16,6 +16,7 @@ import { ChallengeLens } from "../../modules/challenge/ChallengeLens";
 import { ModuleDefinition } from "../modules/schema";
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '../logging/Logger';
+import { CausalModelRuntime } from './CausalModelRuntime';
 
 export const ModuleRegistry: Record<string, ModuleDefinition> = {
   "core.gravity": GravityModule,
@@ -37,6 +38,11 @@ export interface WorldLoadResult {
   errors?: string[];
   runtime?: WorldRuntime;
 }
+
+export type WorldRuntimeDiagnostics = Readonly<{
+  notices: NormalizationNotice[];
+  parity: DiagnosticResult;
+}>;
 
 export interface FramePhysicsSnapshot {
   timestamp: number;
@@ -98,6 +104,8 @@ export class WorldRuntime {
   public observables: ObservableGraph;
   public commands: CommandBus;
   public physics?: PhysicsAdapter;
+  public readonly causalModels: CausalModelRuntime;
+  public diagnostics?: WorldRuntimeDiagnostics;
   
   private lastTime: number = 0;
   private accumulator: number = 0;
@@ -158,6 +166,8 @@ export class WorldRuntime {
     this.initialDocument = structuredClone(initialDocument);
     this.observables = new ObservableGraph();
     this.commands = new CommandBus();
+    this.causalModels = new CausalModelRuntime();
+    this.causalModels.reconcile(this.document);
     
     this.commands.subscribe(this.handleTransaction.bind(this));
     
@@ -201,6 +211,11 @@ export class WorldRuntime {
         const t = this.physics.getTransform(entityId);
         if (!t) {
           errors.push(`Projection Error: Authored entity ${entityId} with physics capability has no projected rigid body in physics adapter.`);
+        }
+      }
+      for (const capability of entity.capabilities) {
+        if (capability.type === 'simulation.causalModel' && !this.causalModels.hasProjection(entityId, capability.id)) {
+          errors.push(`Projection Error: Authored causal model ${entityId}:${capability.id} has no deterministic runtime projection.`);
         }
       }
     }
@@ -554,6 +569,7 @@ export class WorldRuntime {
     if (this.physics && 'type' in action) {
       this.physics.applyCommand(action as WorldCommand);
     }
+    this.causalModels.reconcile(this.document);
   }
 
   private installModuleLogic(installation: ModuleInstallation) {
@@ -761,6 +777,55 @@ export class WorldRuntime {
     return { valid: true };
   }
 
+  /**
+   * Advances an uncommitted candidate without self-healing side effects so
+   * numerical corruption is a load-time validation failure, not a browser-time
+   * emergency. Candidate runtimes are discarded after this probe.
+   */
+  public probeNumericalStability(stepCount = 300, deltaSeconds = 1 / 60): DiagnosticResult {
+    if (!Number.isInteger(stepCount) || stepCount < 1) {
+      return { valid: false, errors: ['Numerical stability probe requires a positive integer step count'] };
+    }
+    if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
+      return { valid: false, errors: ['Numerical stability probe requires a positive finite timestep'] };
+    }
+
+    for (let stepIndex = 0; stepIndex < stepCount; stepIndex++) {
+      this.physics?.step(deltaSeconds);
+      this.causalModels.step(deltaSeconds);
+
+      const physicsValidation = this.validateCurrentPhysicsState();
+      if (!physicsValidation.valid) {
+        return {
+          valid: false,
+          errors: [
+            `Numerical stability probe failed at step ${stepIndex + 1} for entity '${physicsValidation.corruptedEntityId ?? 'unknown'}': ${physicsValidation.reason ?? 'invalid physics state'}`
+          ]
+        };
+      }
+
+      this.syncPhysicsToObservables();
+      for (const entity of this.getEntitiesList()) {
+        for (const capability of entity.capabilities) {
+          if (capability.type !== 'simulation.causalModel') continue;
+          const values = this.causalModels.getValues(entity.id, capability.id);
+          for (const state of capability.states) {
+            if (!Number.isFinite(values[state.id])) {
+              return {
+                valid: false,
+                errors: [
+                  `Numerical stability probe failed at step ${stepIndex + 1} for causal state '${entity.id}:${capability.id}:${state.id}'`
+                ]
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return { valid: true, errors: [] };
+  }
+
   public rollbackToSnapshot(snapshot: FramePhysicsSnapshot) {
     if (!this.physics) return;
 
@@ -890,6 +955,7 @@ export class WorldRuntime {
 
   public resetVisualizationHistory(): void {
     this.trajectoryHistories.clear();
+    this.causalModels.reset();
   }
 
   public step(deltaSeconds: number) {
@@ -902,6 +968,7 @@ export class WorldRuntime {
 
     // 2. Step physics simulation
     this.physics.step(deltaSeconds);
+    this.causalModels.step(deltaSeconds);
 
     // 3. Post-step validation across ALL entities with physics capability
     const validation = this.validateCurrentPhysicsState();
@@ -974,13 +1041,13 @@ export async function replaceWorld(raw: unknown): Promise<WorldLoadResult> {
     const diagnostics = candidate.validateProjectionParity();
     
     // Store diagnostics on runtime for UI
-    (candidate as any).diagnostics = {
+    candidate.diagnostics = {
       notices: normalized.notices,
       parity: diagnostics
     };
 
     // Expose for playwright
-    (window as any).__worldDiagnostics = (candidate as any).diagnostics;
+    (window as Window & { __worldDiagnostics?: WorldRuntimeDiagnostics }).__worldDiagnostics = candidate.diagnostics;
 
     if (!diagnostics.valid) {
       candidate.stop();

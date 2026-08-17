@@ -11,10 +11,13 @@ export class CapabilityResolver {
    * Handles experimental strategy variants, assembly cloning, and data-driven visual capabilities.
    */
   public static resolvePlan(plan: WorldPlan): ResolvedWorldPlan {
-    logger.debug('ai', 'resolver.start', { prompt: plan.prompt, entityCount: plan.entities.length });
+    const planEntities = plan.entities || [];
+    const planPhenomena = plan.phenomena || [];
+    const planRelationships = plan.relationships || [];
+    logger.debug('ai', 'resolver.start', { prompt: plan.prompt, entityCount: planEntities.length });
 
     const worldId = `world-${Date.now()}`;
-    const primaryPhenomenon = plan.phenomena[0] || 'macroscopic_physics';
+    const primaryPhenomenon = planPhenomena[0] || 'macroscopic_physics';
     const baseProvenance: ProvenanceTrace = {
       learningGoal: plan.learningGoal,
       phenomenon: primaryPhenomenon
@@ -23,15 +26,15 @@ export class CapabilityResolver {
     const resolvedEntities: ResolvedEntity[] = [];
     const firstVariant = plan.experimentDesign?.variants?.[0];
     const secondVariant = plan.experimentDesign?.variants?.[1];
-    const explicitComparisonActors = plan.entities.filter(entity => !entity.isStatic && !entity.articulation);
+    const explicitComparisonActors = planEntities.filter(entity => !entity.isStatic && !entity.articulation);
     const comparisonAlreadyRealized = Boolean(
       secondVariant
-      && plan.semanticDecomposition?.requestedComparisons.length
+      && plan.semanticDecomposition?.requestedComparisons?.length
       && explicitComparisonActors.length >= 2
     );
 
     // 1. Resolve Base Variant Entities
-    for (const entitySpec of plan.entities) {
+    for (const entitySpec of planEntities) {
       const primitive: 'box' | 'sphere' | 'cylinder' = entitySpec.shape || 'box';
       const sizeMeters: [number, number, number] = entitySpec.sizeMeters || (primitive === 'sphere' ? [0.8, 0.8, 0.8] : [1.0, 1.0, 1.0]);
       const isStatic = Boolean(entitySpec.isStatic);
@@ -173,9 +176,9 @@ export class CapabilityResolver {
     // 2. Experimental Strategy Assembly Cloning (e.g. Variant B for perturbation_comparison)
     const variantIdMap = new Map<string, string>();
     if (secondVariant && !comparisonAlreadyRealized) {
-      const dynamicEntities = plan.entities.filter(e => !e.isStatic && e.id !== 'seabed' && e.id !== 'ground-floor' && e.id !== 'fluid-medium');
+      const dynamicEntities = planEntities.filter(e => !e.isStatic && e.id !== 'seabed' && e.id !== 'ground-floor' && e.id !== 'fluid-medium');
       const dynamicAssemblyIds = new Set(dynamicEntities.map(entity => entity.articulation?.assemblyId).filter((id): id is string => Boolean(id)));
-      const variantSourceSpecs = plan.entities.filter(entity =>
+      const variantSourceSpecs = planEntities.filter(entity =>
         dynamicEntities.includes(entity) || Boolean(entity.articulation && dynamicAssemblyIds.has(entity.articulation.assemblyId))
       );
       const sourceResolvedEntities = variantSourceSpecs
@@ -262,15 +265,15 @@ export class CapabilityResolver {
         });
       }
 
-      const perturbation = Number(plan.initialConditions.perturbationAngleRad ?? deltaAngle);
+      const perturbation = Number(plan.initialConditions?.perturbationAngleRad ?? deltaAngle);
       this.applyArticulatedAssemblyInitialPoses(resolvedEntities, plan, secondVariant.id, perturbation);
     }
 
     // 3. Resolve Relationships into Capabilities (Joints, Springs, Forces)
-    const relsToProcess = [...plan.relationships];
+    const relsToProcess = [...planRelationships];
     // If Variant B exists, duplicate relationships for Variant B
     if (secondVariant && !comparisonAlreadyRealized) {
-      for (const rel of plan.relationships) {
+      for (const rel of planRelationships) {
         const clonedSource = variantIdMap.get(rel.sourceEntityId);
         if (clonedSource) {
           relsToProcess.push({
@@ -372,7 +375,7 @@ export class CapabilityResolver {
     }
 
     // Resolve Installed Modules
-    const installedModuleIds = !plan.phenomena.includes('chaotic_dynamics') && CapabilityGuard.getSupportedModuleIds().includes('lens.velocityVector')
+    const installedModuleIds = !planPhenomena.includes('chaotic_dynamics') && CapabilityGuard.getSupportedModuleIds().includes('lens.velocityVector')
       ? ['lens.velocityVector']
       : [];
 

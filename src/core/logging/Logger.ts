@@ -245,8 +245,8 @@ export class Logger {
 export const logger = new Logger();
 logger.addSink(new ConsoleSink());
 
-// Expose on window for dev console access & register HTTP Disk Sink
-if (typeof window !== 'undefined') {
+// Expose development diagnostics and persist local browser logs only in Vite development.
+if (typeof window !== 'undefined' && import.meta.env.DEV) {
   logger.addSink(new DevServerHttpSink());
   (window as any).__logger = logger;
 }

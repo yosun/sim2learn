@@ -10,9 +10,22 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-server/
+test-results/
+playwright-report/
 *.local
-.env
-.env.*
+.env*
+!.env.example
+*.pem
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Local automation state and Firebase deployment cache
+.agents/
+.firebase/
 
 # Editor directories and files
 .vscode/*

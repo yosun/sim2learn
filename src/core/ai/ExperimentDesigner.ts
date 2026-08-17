@@ -22,11 +22,12 @@ export class ExperimentDesigner {
     plan.explanatoryNeed = need;
 
     const strategy = this.mapEvidenceToStrategy(need.evidenceType);
+    const entities = plan.entities || [];
     const primaryEntity = (
       strategy === 'perturbation_comparison'
-        ? plan.entities.find(e => e.role === 'end_effector')
+        ? entities.find(e => e.role === 'end_effector')
         : undefined
-    ) || plan.entities.find(e => !e.isStatic && e.id !== 'seabed' && e.id !== 'ground-floor' && e.id !== 'fluid-medium') || plan.entities[0];
+    ) || entities.find(e => !e.isStatic && e.id !== 'seabed' && e.id !== 'ground-floor' && e.id !== 'fluid-medium') || entities[0];
     const entityId = primaryEntity?.id || 'actor-1';
 
     const variants: ExperimentVariantSpec[] = [];
@@ -66,57 +67,48 @@ export class ExperimentDesigner {
         {
           type: 'visual.trajectoryTrail',
           sourceObservable: `${entityId}.position`,
-          historySeconds: 8,
+          historySeconds: 6,
           color: '#06b6d4'
         },
         {
           type: 'visual.trajectoryTrail',
           sourceObservable: `${entityId}-variant-2.position`,
-          historySeconds: 8,
+          historySeconds: 6,
           color: '#f59e0b'
         },
         {
           type: 'visual.divergenceIndicator',
-          sourceA: `${entityId}.position`,
-          sourceB: `${entityId}-variant-2.position`,
-          color: '#ef4444'
-        },
-        {
-          type: 'visual.measurementLabel',
-          sourceObservable: 'divergence.distance',
-          label: 'Trajectory Divergence',
-          unit: 'm'
+          sourceA: entityId,
+          sourceB: `${entityId}-variant-2`
         }
       );
 
       successCriteria.push(
         {
-          id: 'crit-initial-close',
+          id: 'crit-initial-divergence',
           phase: 'initial',
           observableId: 'divergence.distance',
           condition: 'less_than',
-          normalizedThreshold: 0.1, // relative to assembly scale
-          description: 'Variants initially remain close relative to assembly scale'
+          description: 'Variants start close together'
         },
         {
           id: 'crit-subsequent-divergence',
           phase: 'subsequent',
           observableId: 'divergence.distance',
           condition: 'diverges_substantially',
-          normalizedThreshold: 3.0, // divergence ratio relative to initial
-          description: 'Small initial perturbation produces substantial subsequent trajectory divergence'
+          description: 'Variants diverge over time due to perturbation'
         }
       );
     } else if (strategy === 'controlled_comparison') {
-      const comparisonActors = plan.entities.filter(entity => !entity.isStatic);
+      const comparisonActors = entities.filter(entity => !entity.isStatic);
       const secondEntityId = comparisonActors[1]?.id || `${entityId}-variant-2`;
-      const requestedComparison = plan.semanticDecomposition?.requestedComparisons[0];
+      const requestedComparison = plan.semanticDecomposition?.requestedComparisons?.[0];
       variants.push(
         { id: 'variant-A', name: comparisonActors[0]?.name || 'Variant A', color: '#3b82f6' },
         { id: 'variant-B', name: comparisonActors[1]?.name || 'Variant B (Modified)', color: '#f59e0b' }
       );
 
-      independentVariables.push(requestedComparison?.variable || plan.manipulableVariables[0]?.property || 'parameter');
+      independentVariables.push(requestedComparison?.variable || plan.manipulableVariables?.[0]?.property || 'parameter');
       dependentVariables.push('motion_response');
       controlledVariables.push(...(requestedComparison?.controlledVariables || []));
 
@@ -216,8 +208,8 @@ export class ExperimentDesigner {
   /**
    * Infers ExplanatoryNeed from user question and SemanticDecomposition (no keyword routing).
    */
-  public static extractExplanatoryNeed(prompt: string, decomp?: SemanticDecomposition): ExplanatoryNeed {
-    const raw = prompt.trim();
+  public static extractExplanatoryNeed(prompt?: string, decomp?: SemanticDecomposition): ExplanatoryNeed {
+    const raw = (prompt || decomp?.prompt || '').trim();
     const lower = raw.toLowerCase();
 
     let evidenceType: EvidenceType = 'trajectory_behavior';

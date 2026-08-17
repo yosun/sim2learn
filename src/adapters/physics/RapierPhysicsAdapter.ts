@@ -199,6 +199,9 @@ export class RapierPhysicsAdapter implements PhysicsAdapter {
             case "visual.measurementLabel":
             case "visual.divergenceIndicator":
             case "visual.referenceLine":
+            case "simulation.causalModel":
+            case "visual.graph":
+            case "audio.oscillatorBank":
               break;
             default:
               assertNever(cap as never);

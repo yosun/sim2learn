@@ -1,0 +1,20 @@
+{
+  "projectId": "learnmagical-app",
+  "region": "us-central1",
+  "cloudRunService": "worldmatica",
+  "firebaseHostingSite": "learnmagical-app",
+  "publicUrl": "https://learnmagical-app.web.app",
+  "buildServiceAccount": "learnmagical-builder@learnmagical-app.iam.gserviceaccount.com",
+  "runtimeServiceAccount": "learnmagical-runtime@learnmagical-app.iam.gserviceaccount.com",
+  "vertexLocation": "global",
+  "cloudRun": {
+    "memory": "512Mi",
+    "maxInstances": 1,
+    "concurrency": 1,
+    "rateLimits": {
+      "windowMs": 600000,
+      "perClient": 12,
+      "global": 60
+    }
+  }
+}

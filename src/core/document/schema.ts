@@ -387,6 +387,137 @@ export const VisualReferenceLineCapabilitySchema = z.object({
 });
 export type VisualReferenceLineCapability = z.infer<typeof VisualReferenceLineCapabilitySchema>;
 
+/**
+ * A deterministic, domain-neutral causal model. Gemini may choose and
+ * parameterize one of these documented relationships, but runtime code owns
+ * the numerical transition. Arbitrary model-authored JavaScript or equations
+ * are deliberately not accepted here.
+ */
+export const CausalModelParameterSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  unit: z.string().min(1),
+  value: z.number().finite(),
+  minimum: z.number().finite(),
+  maximum: z.number().finite(),
+  step: z.number().positive()
+}).refine(parameter => parameter.maximum > parameter.minimum, {
+  message: 'Causal-model parameter maximum must exceed minimum'
+}).refine(parameter => parameter.value >= parameter.minimum && parameter.value <= parameter.maximum, {
+  message: 'Causal-model parameter value must be within its declared range'
+});
+export type CausalModelParameter = z.infer<typeof CausalModelParameterSchema>;
+
+export const CausalModelStateSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  unit: z.string().min(1),
+  initialValue: z.number().finite(),
+  minimum: z.number().finite().optional(),
+  maximum: z.number().finite().optional()
+}).refine(state => state.minimum === undefined || state.maximum === undefined || state.maximum > state.minimum, {
+  message: 'Causal-model state maximum must exceed minimum'
+});
+export type CausalModelState = z.infer<typeof CausalModelStateSchema>;
+
+export const CausalRelationshipSchema = z.discriminatedUnion('type', [
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('linear'),
+    inputId: z.string().min(1),
+    outputStateId: z.string().min(1),
+    gain: z.number().finite(),
+    offset: z.number().finite()
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('inverse-square'),
+    inputId: z.string().min(1),
+    outputStateId: z.string().min(1),
+    coefficient: z.number().finite(),
+    offset: z.number().finite(),
+    epsilon: z.number().positive()
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('first-order-response'),
+    inputId: z.string().min(1),
+    outputStateId: z.string().min(1),
+    gain: z.number().finite(),
+    baseline: z.number().finite(),
+    timeConstantSeconds: z.number().positive()
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('logistic-growth'),
+    outputStateId: z.string().min(1),
+    growthRatePerSecond: z.number().finite(),
+    carryingCapacity: z.number().positive(),
+    environmentInputId: z.string().min(1).optional(),
+    environmentGain: z.number().finite().optional()
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('selection'),
+    outputStateId: z.string().min(1),
+    environmentInputId: z.string().min(1),
+    matchedFitness: z.number().positive(),
+    mismatchedFitness: z.number().positive(),
+    generationsPerSecond: z.number().positive()
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('harmonic-sum'),
+    outputStateId: z.string().min(1),
+    frequencyInputId: z.string().min(1),
+    harmonics: z.array(z.object({
+      multiple: z.number().int().positive(),
+      amplitude: z.number().finite(),
+      phaseRadians: z.number().finite()
+    })).min(1).max(32)
+  })
+]);
+export type CausalRelationship = z.infer<typeof CausalRelationshipSchema>;
+
+export const SimulationCausalModelCapabilitySchema = z.object({
+  id: z.string().min(1),
+  type: z.literal('simulation.causalModel'),
+  title: z.string().min(1),
+  integrationStepSeconds: z.number().positive().max(0.1),
+  parameters: z.array(CausalModelParameterSchema),
+  states: z.array(CausalModelStateSchema).min(1),
+  relationships: z.array(CausalRelationshipSchema).min(1)
+});
+export type SimulationCausalModelCapability = z.infer<typeof SimulationCausalModelCapabilitySchema>;
+
+export const VisualGraphCapabilitySchema = z.object({
+  id: z.string().min(1),
+  type: z.literal('visual.graph'),
+  title: z.string().min(1),
+  xAxisLabel: z.string().min(1),
+  yAxisLabel: z.string().min(1),
+  historySeconds: z.number().positive().max(120),
+  series: z.array(z.object({
+    stateId: z.string().min(1),
+    label: z.string().min(1),
+    color: z.string().min(1)
+  })).min(1).max(8)
+});
+export type VisualGraphCapability = z.infer<typeof VisualGraphCapabilitySchema>;
+
+export const AudioOscillatorBankCapabilitySchema = z.object({
+  id: z.string().min(1),
+  type: z.literal('audio.oscillatorBank'),
+  label: z.string().min(1),
+  frequencyParameterId: z.string().min(1),
+  outputGain: z.number().min(0).max(0.25),
+  harmonics: z.array(z.object({
+    multiple: z.number().int().positive().max(64),
+    amplitude: z.number().min(0).max(1)
+  })).min(1).max(32)
+});
+export type AudioOscillatorBankCapability = z.infer<typeof AudioOscillatorBankCapabilitySchema>;
+
 export const CapabilitySchema = z.discriminatedUnion("type", [
   VisualMeshCapabilitySchema,
   RigidBodyCapabilitySchema,
@@ -406,7 +537,10 @@ export const CapabilitySchema = z.discriminatedUnion("type", [
   VisualTrajectoryTrailCapabilitySchema,
   VisualMeasurementLabelCapabilitySchema,
   VisualDivergenceIndicatorCapabilitySchema,
-  VisualReferenceLineCapabilitySchema
+  VisualReferenceLineCapabilitySchema,
+  SimulationCausalModelCapabilitySchema,
+  VisualGraphCapabilitySchema,
+  AudioOscillatorBankCapabilitySchema
 ]);
 
 export const PaintPropertyAffordanceSchema = z.object({

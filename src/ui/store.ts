@@ -1,5 +1,15 @@
 import { create } from 'zustand';
 import { WorldCommand, CommandPreview } from '../core/commands/schema';
+import {
+  LearnerAction,
+  LearnerEpisode,
+  LearnerEpisodeSchema,
+  GenerationMilestones,
+  IntelligenceStageTrace,
+  VisualCorrectionDecision,
+  WorldCriticResult,
+  WorldIntelligenceTrace
+} from '../core/ai/intelligenceSchemas';
 
 export interface ChatMessageItem {
   id: string;
@@ -26,8 +36,15 @@ export type EditTransformPreview = Readonly<{
 }>;
 
 export type ActivePanel = 'none' | 'mastery' | 'observables' | 'modules' | 'tree' | 'ai' | 'diagnostics' | 'admin' | 'github';
+export type ExperienceMode = 'learn' | 'studio';
+export type LearnerPhase = 'predict' | 'experiment' | 'reflect';
 
 interface AppState {
+  experienceMode: ExperienceMode;
+  setExperienceMode: (mode: ExperienceMode) => void;
+  learnerPhase: LearnerPhase;
+  setLearnerPhase: (phase: LearnerPhase) => void;
+
   selectedEntityId: string | null;
   setSelectedEntityId: (id: string | null) => void;
 
@@ -109,7 +126,44 @@ interface AppState {
   
   isAiGenerating: boolean;
   setAiGenerating: (generating: boolean) => void;
+
+  learnerEpisode: LearnerEpisode;
+  recordLearnerAction: (action: LearnerAction) => void;
+  recordLearnerObservation: (observation: LearnerEpisode['observations'][number]) => void;
+  recordConceptualError: (error: LearnerEpisode['conceptualErrors'][number]) => void;
+  recordMasterySignal: (signal: LearnerEpisode['masterySignals'][number]) => void;
+  clearLearnerEpisode: () => void;
+  intelligenceTrace: WorldIntelligenceTrace | null;
+  setIntelligenceTrace: (trace: WorldIntelligenceTrace | null) => void;
+  appendIntelligenceStage: (stage: IntelligenceStageTrace) => void;
+  updateGenerationMilestones: (milestones: Partial<GenerationMilestones>) => void;
+  recordVisualCorrectionDecision: (decision: VisualCorrectionDecision) => void;
+  latestVisualCritic: WorldCriticResult | null;
+  setLatestVisualCritic: (critic: WorldCriticResult | null) => void;
 }
+
+const EMPTY_LEARNER_EPISODE: LearnerEpisode = {
+  actions: [],
+  observations: [],
+  conceptualErrors: [],
+  masterySignals: []
+};
+
+const loadLearnerEpisode = (): LearnerEpisode => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('WORLDMATICA_LEARNER_EPISODE') : null;
+    if (raw) return LearnerEpisodeSchema.parse(JSON.parse(raw));
+  } catch {}
+  return structuredClone(EMPTY_LEARNER_EPISODE);
+};
+
+const saveLearnerEpisode = (episode: LearnerEpisode) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('WORLDMATICA_LEARNER_EPISODE', JSON.stringify(episode));
+    }
+  } catch {}
+};
 
 const loadInitialChatHistory = (): ChatMessageItem[] => {
   try {
@@ -133,6 +187,22 @@ const saveChatHistory = (messages: ChatMessageItem[]) => {
 };
 
 export const useAppStore = create<AppState>((set) => ({
+  experienceMode: 'learn',
+  setExperienceMode: (mode) => set(state => ({
+    experienceMode: mode,
+    activePanel: 'none',
+    sceneGraphOpen: false,
+    selectedEntityId: null,
+    hoveredEntityId: null,
+    activePointerInteraction: null,
+    isTransforming: false,
+    isDraggingEntity: false,
+    isDraggingAngleHandle: false,
+    interactionMode: mode === 'learn' && state.interactionMode === 'edit' ? 'interact' : state.interactionMode
+  })),
+  learnerPhase: 'predict',
+  setLearnerPhase: (learnerPhase) => set({ learnerPhase }),
+
   selectedEntityId: null,
   setSelectedEntityId: (id) => set({ selectedEntityId: id }),
 
@@ -244,5 +314,94 @@ export const useAppStore = create<AppState>((set) => ({
     saveChatHistory([]);
   },
   isAiGenerating: false,
-  setAiGenerating: (generating: boolean) => set({ isAiGenerating: generating })
+  setAiGenerating: (generating: boolean) => set({ isAiGenerating: generating }),
+  learnerEpisode: loadLearnerEpisode(),
+  recordLearnerAction: (action) => set(state => {
+    const learnerEpisode = LearnerEpisodeSchema.parse({
+      ...state.learnerEpisode,
+      actions: [...state.learnerEpisode.actions, action].slice(-200)
+    });
+    saveLearnerEpisode(learnerEpisode);
+    return { learnerEpisode };
+  }),
+  recordLearnerObservation: (observation) => set(state => {
+    const learnerEpisode = LearnerEpisodeSchema.parse({
+      ...state.learnerEpisode,
+      observations: [...state.learnerEpisode.observations, observation].slice(-200)
+    });
+    saveLearnerEpisode(learnerEpisode);
+    return { learnerEpisode };
+  }),
+  recordConceptualError: (error) => set(state => {
+    const learnerEpisode = LearnerEpisodeSchema.parse({
+      ...state.learnerEpisode,
+      conceptualErrors: [...state.learnerEpisode.conceptualErrors, error].slice(-100)
+    });
+    saveLearnerEpisode(learnerEpisode);
+    return { learnerEpisode };
+  }),
+  recordMasterySignal: (signal) => set(state => {
+    const learnerEpisode = LearnerEpisodeSchema.parse({
+      ...state.learnerEpisode,
+      masterySignals: [...state.learnerEpisode.masterySignals, signal].slice(-100)
+    });
+    saveLearnerEpisode(learnerEpisode);
+    return { learnerEpisode };
+  }),
+  clearLearnerEpisode: () => {
+    const learnerEpisode = structuredClone(EMPTY_LEARNER_EPISODE);
+    saveLearnerEpisode(learnerEpisode);
+    set({ learnerEpisode });
+  },
+  intelligenceTrace: null,
+  setIntelligenceTrace: (intelligenceTrace) => set({ intelligenceTrace }),
+  appendIntelligenceStage: (stage) => set(state => state.intelligenceTrace ? {
+    intelligenceTrace: {
+      ...state.intelligenceTrace,
+      stages: [...state.intelligenceTrace.stages, stage]
+    }
+  } : {}),
+  updateGenerationMilestones: (milestones) => set(state => state.intelligenceTrace ? {
+    intelligenceTrace: {
+      ...state.intelligenceTrace,
+      milestones: {
+        promptSubmittedAt: state.intelligenceTrace.milestones?.promptSubmittedAt ?? new Date().toISOString(),
+        ...state.intelligenceTrace.milestones,
+        ...milestones
+      }
+    }
+  } : {}),
+  recordVisualCorrectionDecision: (decision) => set(state => state.intelligenceTrace ? {
+    intelligenceTrace: {
+      ...state.intelligenceTrace,
+      visualCorrectionDecisions: [
+        ...(state.intelligenceTrace.visualCorrectionDecisions ?? []),
+        decision
+      ]
+    }
+  } : {}),
+  latestVisualCritic: null,
+  setLatestVisualCritic: (latestVisualCritic) => set(state => ({
+    latestVisualCritic,
+    ...(latestVisualCritic && state.intelligenceTrace ? {
+      intelligenceTrace: {
+        ...state.intelligenceTrace,
+        visualCritiques: [...state.intelligenceTrace.visualCritiques, latestVisualCritic]
+      }
+    } : {})
+  }))
 }));
+
+if (typeof window !== 'undefined') {
+  (window as typeof window & {
+    __worldmaticaDiagnostics?: () => Pick<AppState,
+      'intelligenceTrace' | 'latestVisualCritic' | 'learnerEpisode'>;
+  }).__worldmaticaDiagnostics = () => {
+    const state = useAppStore.getState();
+    return {
+      intelligenceTrace: state.intelligenceTrace,
+      latestVisualCritic: state.latestVisualCritic,
+      learnerEpisode: state.learnerEpisode
+    };
+  };
+}

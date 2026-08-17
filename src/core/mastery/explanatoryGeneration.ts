@@ -84,20 +84,19 @@ function experimentFromResponse(
   generationPrompt: string
 ): ExplanatoryExperiment {
   const design = plan?.experimentDesign;
-  const variants = design?.variants.map(variant => ({
+  const variants = design?.variants?.map(variant => ({
     id: variant.id,
     name: variant.name,
     ...(variant.color ? { color: variant.color } : {})
   }));
-  const expectedEvidence = design?.successCriteria.map(criterion => criterion.description)
+  const expectedEvidence = design?.successCriteria?.map(criterion => criterion.description)
     .filter(Boolean)
-    .join(' ') || plan?.expectedBehaviors.map(behavior => behavior.description).join(' ')
+    .join(' ') || plan?.expectedBehaviors?.map(behavior => behavior.description).join(' ')
     || `Observable evidence that addresses: ${context.learningObjective}`;
-  const controlledVariables = design?.controlledVariables.length
-    ? design.controlledVariables
-    : plan?.constraints.length
-      ? plan.constraints
-      : ['conditions not selected as the independent variable'];
+  const rawControlled = design?.controlledVariables ?? plan?.constraints ?? [];
+  const controlledVariables = Array.isArray(rawControlled) && rawControlled.length > 0
+    ? rawControlled.map((v: any) => typeof v === 'string' ? v : (v?.name || v?.id || v?.description || JSON.stringify(v)))
+    : ['conditions not selected as the independent variable'];
   const plannedGoal = design?.explanatoryGoal ?? plan?.learningGoal;
   const explanatoryGoal = plannedGoal && plannedGoal.length <= 240 && !plannedGoal.includes('CURRICULUM CONSTRAINTS')
     ? plannedGoal
@@ -112,11 +111,11 @@ function experimentFromResponse(
     controlledVariables,
     independentVariable: joinedOrFallback(
       design?.independentVariables,
-      joinedOrFallback(plan?.manipulableVariables.map(variable => variable.name), 'learner-selected intervention')
+      joinedOrFallback(plan?.manipulableVariables?.map(variable => variable.name), 'learner-selected intervention')
     ),
     dependentVariable: joinedOrFallback(
       design?.dependentVariables,
-      joinedOrFallback(plan?.measurableObservables.map(observable => observable.name ?? observable.id), 'observable motion')
+      joinedOrFallback(plan?.measurableObservables?.map(observable => observable.name ?? observable.id), 'observable motion')
     ),
     interactionPrompt: 'Run the world, manipulate its controls, or ask for a change. Use the resulting motion and measurements as evidence.',
     expectedEvidence,
@@ -147,10 +146,7 @@ function attachMasteryProvenance(
 
 export async function generateExplanatoryWorld(
   context: ExplanatoryGenerationContext,
-  generateWorld: WorldGenerator = prompt => GenerativePipeline.generateWorld(
-    prompt,
-    GeminiService.getConfiguredApiKey()
-  )
+  generateWorld: WorldGenerator = prompt => GenerativePipeline.generateWorld(prompt)
 ): Promise<GeneratedExplanation> {
   const prompt = buildExplanatoryWorldPrompt(context);
   const response = await generateWorld(prompt);
@@ -247,7 +243,7 @@ export async function requestExplorationFollowUpStructured(
   currentDocument: CanonicalWorldDocument,
   runtime: WorldRuntime,
   learnerPrompt: string,
-  generateWorld: WorldGenerator = prompt => GenerativePipeline.generateWorld(prompt, GeminiService.getConfiguredApiKey())
+  generateWorld: WorldGenerator = prompt => GenerativePipeline.generateWorld(prompt)
 ): Promise<{
   prompt: string;
   classification: IntentClassificationResult;
@@ -257,8 +253,7 @@ export async function requestExplorationFollowUpStructured(
   const classification = await ExperimentIntentClassifier.classify(
     learnerPrompt,
     context,
-    activeContext,
-    GeminiService.getConfiguredApiKey()
+    activeContext
   );
 
   if (classification.needsClarification || !classification.intent) {

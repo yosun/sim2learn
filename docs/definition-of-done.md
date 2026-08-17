@@ -28,4 +28,10 @@ Before considering a feature complete, you MUST satisfy this checklist:
 - [ ] The Diagnostics Panel reports zero unresolved contracts.
 - [ ] You have verified no uncaught errors or warnings are dumped to the browser console.
 
+## 5. Model Security and Live Verification
+- [ ] The production browser bundle contains no Gemini credential, `VITE_GEMINI_API_KEY`, `GoogleGenAI`, or `@google/genai` import.
+- [ ] Live Gemini calls travel through the Worldmatica backend with a server-only credential: Cloud Run Application Default Credentials in production, or `GEMINI_API_KEY` only in a local server process.
+- [ ] A real browser run proves screenshot capture, server-side multimodal input, Visual Critic response, and a recorded correction decision.
+- [ ] Call counts, latency, token usage, representation diversity, and time-to-first-experiment are reported from real provider traces.
+
 **Only when all items are checked may you mark a task as completed in your task checklist.**

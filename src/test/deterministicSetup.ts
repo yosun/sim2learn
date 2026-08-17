@@ -1,13 +1,7 @@
-import { vi } from 'vitest';
-
 // Core verification must never begin making billable or nondeterministic model
-// calls simply because a developer happens to have credentials in their shell,
-// browser storage, or a local .env file. Individual contract tests opt back in
-// with a fake key and a mocked fetch response.
-vi.stubEnv('VITE_GEMINI_API_KEY', '');
-vi.stubEnv('GEMINI_API_KEY', '');
-
-delete (globalThis as typeof globalThis & { GEMINI_API_KEY?: string }).GEMINI_API_KEY;
+// calls simply because a developer happens to have server credentials in their
+// shell or a local .env file. Individual transport tests opt back in with a
+// mocked Worldmatica backend response.
 
 const values = new Map<string, string>();
 const memoryStorage: Storage = {

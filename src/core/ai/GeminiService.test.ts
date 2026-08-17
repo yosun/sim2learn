@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { GeminiService } from './GeminiService';
+import { GeminiService, isExplanatoryWorldRequest, isExplicitWorldCreationRequest } from './GeminiService';
 import { WorldCommandSchema } from '../commands/schema';
 import { CanonicalWorldDocumentSchema, readArticulatedAssemblyMetadata } from '../document/schema';
 import skateboardWorld from '../../worlds/skateboard-incline/skateboard.world.json';
@@ -17,6 +17,22 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
     if (typeof window !== 'undefined') {
       delete (window as any).GEMINI_API_KEY;
     }
+  });
+
+  it('routes conceptual learning requests to experiment generation without treating incremental edits as new worlds', () => {
+    expect(isExplanatoryWorldRequest('Why does an orbiting satellite not need continuous thrust?')).toBe(true);
+    expect(isExplanatoryWorldRequest("Why doesn't an electron simply fall into the nucleus?")).toBe(true);
+    expect(isExplanatoryWorldRequest('Make Fourier transforms intuitive using sound.')).toBe(true);
+    expect(isExplanatoryWorldRequest('Show me how camouflage can emerge through natural selection.')).toBe(true);
+    expect(isExplanatoryWorldRequest('Help me understand how interest rates can affect inflation.')).toBe(true);
+    expect(isExplanatoryWorldRequest('add a velocity vector to the satellite')).toBe(false);
+  });
+
+  it('routes direct object creation to semantic world generation without reclassifying incremental edits', () => {
+    expect(isExplicitWorldCreationRequest('Create an umbrella')).toBe(true);
+    expect(isExplicitWorldCreationRequest('Build me a wind-resistant umbrella')).toBe(true);
+    expect(isExplicitWorldCreationRequest('Make it heavier')).toBe(false);
+    expect(isExplicitWorldCreationRequest('Add an umbrella to the current scene')).toBe(false);
   });
 
   describe('Offline Fallback Intent Parser', () => {
@@ -415,8 +431,8 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
     });
   });
 
-  describe('Gemini REST API Parser Contract (Mocked Fetch)', () => {
-    it('parses world_document code block from Gemini API response', async () => {
+  describe('Legacy transport isolation and explicit fixture recovery', () => {
+    it('does not treat an unvalidated legacy text block as the authoritative world document', async () => {
       const mockWorldJson = {
         schemaVersion: '0.2.0',
         id: 'world.customRocket',
@@ -462,9 +478,10 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
         mockDocument
       );
 
-      expect(res.text).toBe('Here is your customized rocket simulation world:');
+      expect(res.text.toLowerCase()).toContain('rocket');
       expect(res.newWorldDocument).toBeDefined();
-      expect(res.newWorldDocument?.id).toBe('world.customRocket');
+      expect(res.newWorldDocument?.id).toBe('world.rocketLaunch');
+      expect(res.usedFallback).toBe(true);
     });
 
     it('recovers an explicit world request when Gemini returns success prose without a document', async () => {
@@ -501,7 +518,7 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
       expect(() => CanonicalWorldDocumentSchema.parse(res.newWorldDocument)).not.toThrow();
     });
 
-    it('parses world_command code block from Gemini API response', async () => {
+    it('uses the explicit deterministic fixture when a legacy command response cannot satisfy the structured SDK contract', async () => {
       const mockCommandJson = {
         type: 'module.install',
         moduleId: 'interaction.frictionPainting',
@@ -535,9 +552,10 @@ describe('GeminiService Architecture & Prompt Resolver', () => {
         mockDocument
       );
 
-      expect(res.text).toBe("I've prepared a command for friction painting:");
+      expect(res.text.toLowerCase()).toContain('friction');
       expect(res.command).toBeDefined();
       expect(res.command?.type).toBe('module.install');
+      expect(res.usedFallback).toBe(true);
     });
 
     it('falls back to offline intent parser if fetch returns HTTP 500 error', async () => {

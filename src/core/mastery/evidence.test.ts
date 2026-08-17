@@ -21,8 +21,8 @@ describe('Generic Contract-Driven Evidence Capture', () => {
     expect(start.get('fast-ball')).toEqual([-4, 5, 0]);
 
     // Simulate some motion
-    const slowRb = runtime.document.entities['slow-ball']?.transform!;
-    const fastRb = runtime.document.entities['fast-ball']?.transform!;
+    const slowRb = runtime.document.entities['slow-ball'].transform;
+    const fastRb = runtime.document.entities['fast-ball'].transform;
     slowRb.position = [4, 0, 0];
     fastRb.position = [8, 0, 0];
 

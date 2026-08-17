@@ -24,6 +24,7 @@ function SandboxCanvas({ runtime }: { runtime: WorldRuntime }) {
   return (
     <Canvas
       key={cameraKey}
+      gl={{ preserveDrawingBuffer: true }}
       camera={{ position: frame.position, fov: 45, near: 0.05, far: 1000 }}
       onPointerMissed={(event) => {
         const store = useAppStore.getState();
@@ -179,6 +180,7 @@ function calculateWorldCameraFrame(runtime: WorldRuntime): {
 
 
 function App() {
+  const experienceMode = useAppStore(state => state.experienceMode);
   const [runtime, setRuntime] = useState<WorldRuntime | null>(null);
   const runtimeRef = useRef<WorldRuntime | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -234,16 +236,18 @@ function App() {
   }, [runtime]);
 
   const handleWorldReplace = (newRuntime: WorldRuntime) => {
-    if (runtime) {
-      runtime.stop();
-      if (runtime.physics) {
-        runtime.physics.dispose();
+    const previousRuntime = runtimeRef.current;
+    if (previousRuntime && previousRuntime !== newRuntime) {
+      previousRuntime.stop();
+      if (previousRuntime.physics) {
+        previousRuntime.physics.dispose();
       }
     }
     runtimeRef.current = newRuntime;
     setRuntime(newRuntime);
     newRuntime.start();
     const appStore = useAppStore.getState();
+    appStore.setExperienceMode('learn');
     appStore.setSelectedEntityId(null);
     appStore.setHoveredEntityId(null);
     appStore.clearActivePointerInteraction();
@@ -273,7 +277,7 @@ function App() {
   }
 
   return (
-    <div style={{ width: '100vw', height: '100vh', background: '#111', position: 'relative' }}>
+    <div data-worldmatica-viewport style={{ width: '100vw', height: '100vh', background: '#111', position: 'relative' }}>
       
       {/* Sandbox View */}
       <div style={{ display: view === 'sandbox' ? 'block' : 'none', width: '100%', height: '100%' }}>
@@ -281,7 +285,7 @@ function App() {
         
         <AppErrorBoundary>
           <NotebookUI runtime={runtime} onWorldReplace={handleWorldReplace} onViewShowcase={() => setView('showcase')} />
-          <MasteryLoop runtime={runtime} onWorldReplace={handleWorldReplace} />
+          {experienceMode === 'studio' && <MasteryLoop runtime={runtime} onWorldReplace={handleWorldReplace} />}
         </AppErrorBoundary>
       </div>
 

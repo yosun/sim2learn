@@ -14,6 +14,7 @@ import { usePhysicsPointerHandlers } from '../../components/PhysicsPointerIntera
 import { PhysicsPointerInteraction } from '../../components/PhysicsPointerOverlay';
 import { ProjectionGestureOverlay } from '../../components/ProjectionGestureOverlay';
 import { projectSpringEndpoints } from './SpringProjection';
+import { CausalRepresentations } from './CausalRepresentation';
 
 interface WorldRendererProps {
   runtime: WorldRuntime;
@@ -79,6 +80,7 @@ export function WorldRenderer({ runtime }: WorldRendererProps) {
       <TransformControlsOverlay runtime={runtime} />
       <PhysicsPointerInteraction runtime={runtime} />
       <ProjectionGestureOverlay runtime={runtime} />
+      <CausalRepresentations runtime={runtime} />
     </>
   );
 }
@@ -356,6 +358,9 @@ function SemanticEntityView({ entity, runtime }: SemanticEntityViewProps) {
         case "visual.measurementLabel":
         case "visual.divergenceIndicator":
         case "visual.referenceLine":
+        case "simulation.causalModel":
+        case "visual.graph":
+        case "audio.oscillatorBank":
           break;
         default:
           assertNever(cap);
